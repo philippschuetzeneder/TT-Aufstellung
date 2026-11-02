@@ -315,8 +315,9 @@ function statCard(label, value) {
 
 function formatProfileDate(iso) {
   if (!iso) return '-';
-  const parts = String(iso).split('-');
-  if (parts.length !== 3) return escapeHtml(iso);
+  const raw = String(iso).trim();
+  const parts = raw.slice(0, 10).split('-');
+  if (parts.length !== 3 || parts.some((part) => !/^\d+$/.test(part))) return escapeHtml(raw);
   return `${parts[2]}.${parts[1]}.${parts[0]}`;
 }
 

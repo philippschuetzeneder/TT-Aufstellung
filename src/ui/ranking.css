@@ -98,6 +98,9 @@
   .ranking-back{margin-top:0;margin-bottom:8px}
   .ranking-desktop{display:none}
   .ranking-mobile{display:block}
+  .ranking-card.ranking-force-desktop{overflow-x:clip}
+  .ranking-card.ranking-force-desktop .ranking-desktop{display:block;min-width:0;max-width:100%}
+  .ranking-card.ranking-force-desktop .table-scroll{display:block;width:100%;max-width:100%;min-width:0;max-height:70vh;overflow:auto;-webkit-overflow-scrolling:touch;scrollbar-width:thin;touch-action:pan-x pan-y}
   .ranking-card{padding:14px}
   .form-games-desktop{display:none}
   .form-games-mobile-wrap{display:block}
