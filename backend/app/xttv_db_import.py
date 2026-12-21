@@ -57,6 +57,17 @@ def _get_scan_frontier() -> int | None:
     return int(value) if value and str(value).isdigit() else None
 
 
+def _read_scan_frontier() -> int | None:
+    """Like ``_get_scan_frontier`` but never creates the table (safe for dry runs)."""
+    with SessionLocal() as session:
+        if session.execute(text("SELECT to_regclass('xttv_scan_meta')")).scalar() is None:
+            return None
+        value = session.execute(
+            text("SELECT value FROM xttv_scan_meta WHERE key = 'frontier_meid'"),
+        ).scalar()
+    return int(value) if value and str(value).isdigit() else None
+
+
 def _set_scan_frontier(meid: int) -> None:
     _ensure_scan_meta_table()
     with SessionLocal.begin() as session:
@@ -300,10 +311,21 @@ def _classify_meid(meid: int, *, check_db: bool = True) -> dict:
             "reason": type(exc).__name__,
         }
 
+    return _classify_html(meid, html)
+
+
+def _classify_html(meid: int, html: str) -> dict:
+    """Classify an already fetched report page."""
     if _report_not_yet_available(html):
         return {"meid": meid, "status": "miss", "miss": True, "importable": False, "reason": "not_yet"}
 
     quick = _quick_report_info(html)
+    if quick["season"] is None:
+        # Not a report page at all (layout change, error page): never treat as "not ours".
+        return {
+            "meid": meid, "status": "unrecognized", "miss": False, "importable": False,
+            "reason": "no_season",
+        }
     detail: dict = {
         "season": quick.get("season"),
         "three_player": quick.get("is_three_player"),

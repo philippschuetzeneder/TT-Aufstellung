@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import html as html_lib
 import json
 import os
 import smtplib
@@ -116,6 +117,7 @@ def build_plain_text(
         "Zusammenfassung",
         "-------------",
         _row("Nachricht", result.get("message") or result.get("error") or result.get("reason")),
+        _row("Warnung", result.get("warning")),
         _row("Daten geändert", result.get("data_changed")),
         _row("Dauer (Sekunden)", result.get("elapsed_seconds")),
         _row("App-Neustart", restart_done),
@@ -132,6 +134,17 @@ def build_plain_text(
         lines.extend(_section_lines(title, block if isinstance(block, dict) else None))
         lines.append("")
 
+    leagues = _league_rows(xttv)
+    if leagues:
+        lines.append("Ligen (erwartet / geladen / offen, neuestes Spiel)")
+        lines.append("-------------------------------------------------")
+        for row in leagues:
+            lines.append(
+                f"{row.get('expected', 0)} / {row.get('loaded', 0)} / {row.get('open', 0)}  "
+                f"{row.get('newest') or '—'}  {row.get('league')}"
+            )
+        lines.append("")
+
     if meids:
         lines.append(f"Importierte MEIDs ({len(meids)})")
         lines.append("---------------------")
@@ -145,6 +158,39 @@ def build_plain_text(
     lines.append("---------------")
     lines.append(json.dumps(result, ensure_ascii=False, indent=2, default=str))
     return "\n".join(lines)
+
+
+def _league_rows(xttv: dict[str, Any]) -> list[dict[str, Any]]:
+    """Leagues with open gaps first, then by name."""
+    rows = [r for r in xttv.get("leagues") or [] if isinstance(r, dict)]
+    return sorted(rows, key=lambda r: (-int(r.get("open") or 0), str(r.get("league") or "")))
+
+
+def _league_html(xttv: dict[str, Any]) -> str:
+    rows = _league_rows(xttv)
+    if not rows:
+        return ""
+    cell = "padding:3px 12px 3px 0;"
+    body = "".join(
+        "<tr>"
+        f"<td style='{cell}'>{html_lib.escape(str(r.get('league') or '?'))}</td>"
+        f"<td style='{cell}'>{r.get('expected', 0)}</td>"
+        f"<td style='{cell}'>{r.get('loaded', 0)}</td>"
+        f"<td style='{cell}{'font-weight:600;color:#c62828;' if r.get('open') else ''}'>{r.get('open', 0)}</td>"
+        f"<td style='{cell}'>{r.get('newest') or '—'}</td>"
+        "</tr>"
+        for r in rows
+    )
+    head = "".join(
+        f"<th align='left' style='{cell}'>{h}</th>"
+        for h in ("Liga", "Erwartet", "Geladen", "Offen", "Neuestes Spiel")
+    )
+    return (
+        "<h3 style='margin:20px 0 8px;font-size:15px;'>Ligen</h3>"
+        "<p style='font-size:13px;'>Offen heißt: XTTV hat für dieses Spiel noch keinen "
+        "verwertbaren Bericht (z. B. verschoben). Es wird weiter nachgefragt.</p>"
+        f"<table style='border-collapse:collapse;font-size:13px;'><tr>{head}</tr>{body}</table>"
+    )
 
 
 def _html_table(rows: list[tuple[str, Any]]) -> str:
@@ -198,7 +244,12 @@ def build_html(
         {extra}
         """
 
-    raw_json = json.dumps(result, ensure_ascii=False, indent=2, default=str)
+    raw_json = html_lib.escape(json.dumps(result, ensure_ascii=False, indent=2, default=str))
+    warning = str(result.get("warning") or "")
+    warning_line = (
+        f"<p style='font-size:15px;color:#c62828;'><strong>{html_lib.escape(warning)}</strong></p>"
+        if warning else ""
+    )
     host_line = f"<p><strong>Hinweis:</strong> {host_note}</p>" if host_note else ""
 
     return f"""<!DOCTYPE html>
@@ -210,6 +261,7 @@ def build_html(
       {when.strftime("%A, %d.%m.%Y %H:%M")} (Europe/Vienna)
     </div>
   </div>
+  {warning_line}
   <p style="font-size:15px;">{result.get("message") or result.get("error") or result.get("reason") or ""}</p>
   {host_line}
   <h3 style="margin:20px 0 8px;font-size:15px;">Zusammenfassung</h3>
@@ -224,6 +276,7 @@ def build_html(
   {_html_table(block_rows(rc))}
   <h3 style="margin:20px 0 8px;font-size:15px;">Analysis-Cache</h3>
   {_html_table(block_rows(cache))}
+  {_league_html(xttv)}
   {meid_block}
   <h3 style="margin:20px 0 8px;font-size:15px;">Rohdaten (JSON)</h3>
   <pre style="background:#f5f5f5;padding:12px;border-radius:4px;font-size:12px;overflow:auto;">{raw_json}</pre>

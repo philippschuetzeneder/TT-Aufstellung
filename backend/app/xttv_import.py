@@ -16,6 +16,14 @@ class XttvFetchError(RuntimeError):
     """Raised when an XTTV report cannot be fetched after retries."""
 
 
+class XttvBlockedError(XttvFetchError):
+    """XTTV answered with its bot check instead of content. Never worked around."""
+
+
+def is_challenge_page(html: str) -> bool:
+    return "challenges.cloudflare.com" in html or "cf-turnstile" in html
+
+
 def fetch_match(meid: int, *, retries: int = 3, timeout: int = 30) -> tuple[str, int, str, str]:
     """Fetch one XTTV report with retries for transient server/rate-limit errors.
 
@@ -43,7 +51,10 @@ def fetch_match(meid: int, *, retries: int = 3, timeout: int = 30) -> tuple[str,
             with urllib.request.urlopen(request, timeout=timeout) as response:
                 body = response.read()
                 charset = response.headers.get_content_charset() or "iso-8859-1"
-                return body.decode(charset, errors="replace"), response.status, response.headers.get_content_type(), url
+                html = body.decode(charset, errors="replace")
+                if is_challenge_page(html):
+                    raise XttvBlockedError(f"XTTV bot check for report {meid}")
+                return html, response.status, response.headers.get_content_type(), url
         except urllib.error.HTTPError as exc:
             last_error = exc
             if exc.code not in transient_statuses or attempt >= retries:

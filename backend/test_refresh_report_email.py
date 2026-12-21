@@ -113,3 +113,16 @@ def test_send_success_with_auth(monkeypatch):
     smtp_instance.starttls.assert_called_once()
     smtp_instance.login.assert_called_once_with("user@example.com", "secret")
     smtp_instance.sendmail.assert_called_once()
+
+
+def test_report_lists_leagues_and_warning():
+    result = _sample_ok_result()
+    result.update(ok=False, warning="Bot-Prüfung <x>")
+    result["summary"]["xttv"]["leagues"] = [
+        {"league": "Liga A", "expected": 5, "loaded": 5, "open": 0, "newest": "2026-12-04"},
+        {"league": "Liga B", "expected": 6, "loaded": 4, "open": 2, "newest": "2026-12-01"},
+    ]
+    html = build_html(result)
+    assert "Bot-Prüfung &lt;x&gt;" in html
+    assert html.index("Liga B") < html.index("Liga A")
+    assert "6 / 4 / 2" in build_plain_text(result)

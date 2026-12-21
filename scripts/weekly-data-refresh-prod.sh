@@ -16,9 +16,6 @@ if [[ -n "$NOT_BEFORE" && "$TODAY" < "$NOT_BEFORE" ]]; then
   exit 0
 fi
 
-# Weekly: only current XTTV season (sjid) on schedules — no multi-season backlog replay.
-export DATA_REFRESH_SCHEDULE_SCOPE="${DATA_REFRESH_SCHEDULE_SCOPE:-current}"
-
 COMPOSE=(docker compose -f docker-compose.prod.yml)
 LOG_DIR="${ROOT}/logs"
 mkdir -p "$LOG_DIR"
@@ -30,11 +27,11 @@ PAYLOAD_FILE="$(mktemp)"
 trap 'rm -f "$RESULT_FILE" "$RESULT_RAW" "$PAYLOAD_FILE"' EXIT
 
 send_report() {
-  PAYLOAD_B64="$(base64 -w0 "$PAYLOAD_FILE")"
-  "${COMPOSE[@]}" exec -T -e "PAYLOAD_B64=${PAYLOAD_B64}" app python -c "
-import base64, json, os
+  # Via stdin: a full report can exceed the size limit of a single argument.
+  "${COMPOSE[@]}" exec -T app python -c "
+import json, sys
 from app.refresh_report_email import send_shell_failure_report, send_weekly_refresh_report
-payload = json.loads(base64.b64decode(os.environ['PAYLOAD_B64']))
+payload = json.loads(sys.stdin.buffer.read().decode('utf-8'))
 if 'result' in payload:
     out = send_weekly_refresh_report(
         payload['result'],
@@ -47,13 +44,23 @@ else:
         log_excerpt=str(payload.get('log_excerpt') or ''),
     )
 print(json.dumps(out, ensure_ascii=False))
-"
+" < "$PAYLOAD_FILE"
 }
 
 RESULT=""
 RESTART_DONE=false
 FAILED=false
 FAIL_MSG=""
+HAVE_RESULT=false
+
+# json_flag KEY: true when the refresh result has KEY set
+json_flag() {
+  python3 - "$RESULT_FILE" "$1" <<'PY'
+import json, sys
+data = json.load(open(sys.argv[1], encoding="utf-8"))
+raise SystemExit(0 if data.get(sys.argv[2]) else 1)
+PY
+}
 
 {
   echo "[weekly-data-refresh] starting at $(date -Is)"
@@ -92,37 +99,35 @@ PY
       FAILED=true
       FAIL_MSG="Refresh-Ausgabe enthält kein parsebares JSON"
       echo "[weekly-data-refresh] $FAIL_MSG"
-    elif ! python3 - "$RESULT_FILE" <<'PY'
-import json, sys
-data = json.load(open(sys.argv[1], encoding="utf-8"))
-raise SystemExit(0 if data.get("ok", True) else 1)
-PY
-    then
-      FAILED=true
-      FAIL_MSG="Refresh meldet ok=false"
-      echo "[weekly-data-refresh] $FAIL_MSG"
-    elif ! "${COMPOSE[@]}" exec -T app python scripts/post_refresh_smoke.py; then
-      FAILED=true
-      FAIL_MSG="Post-Refresh Smoke: Spielplan-Backlog oder RC-Lücken"
-      echo "[weekly-data-refresh] $FAIL_MSG"
-    elif python3 - "$RESULT_FILE" <<'PY'
-import json, sys
-data = json.load(open(sys.argv[1], encoding="utf-8"))
-raise SystemExit(0 if data.get("data_changed") else 1)
-PY
-    then
-      echo "[weekly-data-refresh] data changed — restarting app"
-      "${COMPOSE[@]}" restart app
-      RESTART_DONE=true
     else
-      echo "[weekly-data-refresh] no data changes — skip restart"
+      HAVE_RESULT=true
+      if ! json_flag ok; then
+        FAILED=true
+        FAIL_MSG="Refresh meldet ok=false"
+        echo "[weekly-data-refresh] $FAIL_MSG"
+      fi
+      if ! "${COMPOSE[@]}" exec -T app python scripts/post_refresh_smoke.py; then
+        FAILED=true
+        FAIL_MSG="${FAIL_MSG:-Nachkontrolle: Datenbank veraltet oder RC-Lücken}"
+        echo "[weekly-data-refresh] Nachkontrolle fehlgeschlagen"
+      fi
+      # Restart even after a partial failure: whatever was imported must become visible.
+      if json_flag data_changed; then
+        echo "[weekly-data-refresh] data changed — restarting app"
+        "${COMPOSE[@]}" restart app
+        RESTART_DONE=true
+      else
+        echo "[weekly-data-refresh] no data changes — skip restart"
+      fi
     fi
   fi
 
   echo "[weekly-data-refresh] done at $(date -Is)"
-} | tee "$LOG_FILE"
+} > >(tee "$LOG_FILE")
+# Not a pipe: that would run the block in a subshell and lose FAILED / RESTART_DONE.
+wait $! || true
 
-if [[ "$FAILED" == true ]]; then
+if [[ "$HAVE_RESULT" != true ]]; then
   python3 - "$FAIL_MSG" "$LOG_FILE" > "$PAYLOAD_FILE" <<'PY'
 import json, sys
 from pathlib import Path
@@ -131,11 +136,14 @@ log = Path(log_path).read_text(encoding="utf-8", errors="replace")
 print(json.dumps({"error": error, "log_excerpt": log}, ensure_ascii=False))
 PY
 else
-  python3 - "$RESULT_FILE" "$RESTART_DONE" "$LOG_FILE" > "$PAYLOAD_FILE" <<'PY'
+  python3 - "$RESULT_FILE" "$RESTART_DONE" "$LOG_FILE" "$FAIL_MSG" > "$PAYLOAD_FILE" <<'PY'
 import json, sys
 from pathlib import Path
-result_path, restart_done, log_path = sys.argv[1:4]
+result_path, restart_done, log_path, fail_msg = sys.argv[1:5]
 result = json.loads(Path(result_path).read_text(encoding="utf-8"))
+if fail_msg:
+    result["ok"] = False
+    result.setdefault("error", fail_msg)
 print(json.dumps({
     "result": result,
     "restart_done": restart_done.lower() == "true",

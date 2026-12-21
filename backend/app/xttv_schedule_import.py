@@ -13,6 +13,7 @@ from urllib.parse import parse_qs, urljoin, urlparse
 
 from bs4 import BeautifulSoup
 
+from .xttv_import import XttvBlockedError, is_challenge_page
 from .xttv_db_import import (
     MAX_IMPORT,
     REQUEST_DELAY,
@@ -44,10 +45,13 @@ def _fetch_html(url: str, *, timeout: int = 90) -> str:
         },
     )
     with urllib.request.urlopen(request, timeout=timeout) as response:
-        return response.read().decode(
+        html = response.read().decode(
             response.headers.get_content_charset() or "iso-8859-1",
             errors="replace",
         )
+    if is_challenge_page(html):
+        raise XttvBlockedError(f"XTTV bot check for {url}")
+    return html
 
 
 _SCHEDULE_DATE_RE = re.compile(r"(\d{2})\.(\d{2})\.(\d{4})")

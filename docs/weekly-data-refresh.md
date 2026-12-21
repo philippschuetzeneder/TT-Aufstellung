@@ -16,9 +16,34 @@ Der 5.10.2026 ist bewusst gewählt: Saisonwechsel im Import (`2026/2027` statt `
 
 1. Cron auf dem VPS startet `scripts/weekly-data-refresh-prod.sh`
 2. Skript prüft Sommerpause (`DATA_REFRESH_NOT_BEFORE`, Standard `2026-10-05`)
-3. Im App-Container: `run_data_refresh()` — zuerst **alle fehlenden Spielberichte vom XTTV-Spielplan** (nur bereits gespielte bzw. undatierte MEIDs, neueste zuerst; kein 200er-Limit), danach optional Forward-MEID-Scan wenn kein vergangener Spielplan-Backlog mehr offen ist; RC für Spieler aus neuen Berichten + stale-after-match; Analysis-Cache
+3. Im App-Container: `run_data_refresh()` — fehlende Spielberichte laden (siehe [Match-Suche](#match-suche)); RC für Spieler aus neuen Berichten + stale-after-match; Analysis-Cache
 4. Bei neuen Daten: `docker compose -f docker-compose.prod.yml restart app`
 5. **Eine Report-E-Mail** an `p.schuetzeneder@gmail.com` (Status grün/rot, alle Kennzahlen + JSON-Anhang im Body)
+
+## Match-Suche
+
+Seit Ende November 2026 liegt `index.php` (Ligaindex, Spielpläne) hinter einer Cloudflare-Bot-Prüfung.
+Sie wird nicht umgangen. Der Import (`backend/app/xttv_ledger_import.py`) braucht diese Seiten nicht mehr:
+
+- XTTV nummeriert die Spiele jeder Liga als zusammenhängenden MEID-Block für die ganze Saison. Die Blöcke ergeben sich aus den schon importierten Spielen.
+- Je Liga werden alle fehlenden MEIDs abgefragt, bis zwei Runden (10 IDs) hintereinander keinen Bericht haben. Nach der letzten Liga geht es weiter, bis 25 IDs leer sind.
+- Fehlende Berichte bleiben in `xttv_meid_ledger` **offen**: 6 Läufe lang wöchentlich, danach monatlich. Fremde Berichte (3er-Mannschaften, andere Bewerbe) werden gemerkt und nicht erneut geladen.
+- Bereits importierte Spiele werden weder abgefragt noch verändert.
+
+Der Lauf ist **rot** bei Bot-Prüfung, Ladefehlern, unbekannten Seiten oder wenn mitten in der Saison (12.10.–14.12., 2.2.–31.3.) das neueste Spiel älter als 16 Tage ist.
+
+**Saisonstart:** Für eine neue Saison ist noch kein Block bekannt, der Lauf meldet dann rot. Es müssen einmalig Startspiele importiert werden (`/api/xttv/import?meid=…`, eines je Liga genügt).
+
+Fehlende Berichte nur auflisten bzw. importieren (im App-Container):
+
+```bash
+python scripts/xttv_missing_reports.py           # Probelauf, schreibt nichts
+python scripts/xttv_missing_reports.py --apply
+```
+
+## Backup
+
+`deploy/tt-aufstellung-db-backup.cron` sichert die Datenbank täglich um 03:00 nach `/var/backups/tt-aufstellung` (14 Stände).
 
 Lokal (Windows): weiterhin `scripts/weekly-data-refresh.ps1` per Task Scheduler; ohne Sommerpause, sofern `DATA_REFRESH_NOT_BEFORE` nicht gesetzt ist.
 
@@ -107,7 +132,7 @@ Quelle: [OÖTTV Ergebnisdienst sjid=26](https://oettv.xttv.at/ed/index.php?oid=1
 
 `zeit=all` entspricht dem UI-Filter „Alle Spiele“ (im HTML als `<input type="hidden" name="zeit" value="all">`).
 
-Stand August 2026: **54 Ligen** sichtbar, Spielpläne teils schon online, aber noch **keine `meid`-Links** in den Terminlisten — Saisonstart steht bevor. Der produktive Import nutzt weiterhin den **inkrementellen MEID-Vorwärts-Scan** (`xttv_db_import.import_new_reports`), nicht den Liga-Spielplan-Crawl.
+Stand August 2026: **54 Ligen** sichtbar, Spielpläne teils schon online, aber noch **keine `meid`-Links** in den Terminlisten — Saisonstart steht bevor. (Historisch; aktueller Import siehe [Match-Suche](#match-suche).)
 
 Saison-Filter im Import (`get_target_seasons()`):
 

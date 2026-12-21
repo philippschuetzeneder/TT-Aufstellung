@@ -100,6 +100,19 @@ class XttvMatch(Base):
     games: Mapped[list[MatchGame]] = relationship(back_populates="match", cascade="all, delete-orphan")
 
 
+class XttvMeidLedger(Base):
+    """What XTTV answered for a MEID; ``open`` ones are asked for again."""
+    __tablename__ = "xttv_meid_ledger"
+    meid: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=False)
+    season: Mapped[str] = mapped_column(String(20), index=True)
+    league: Mapped[str | None] = mapped_column(Text)
+    status: Mapped[str] = mapped_column(String(20))
+    reason: Mapped[str | None] = mapped_column(Text)
+    attempts: Mapped[int] = mapped_column(Integer, default=0)
+    first_checked_at: Mapped[datetime | None] = mapped_column(DateTime)
+    last_checked_at: Mapped[datetime | None] = mapped_column(DateTime)
+
+
 class MatchPlayer(Base):
     __tablename__ = "match_players"
     id: Mapped[int] = mapped_column(primary_key=True)

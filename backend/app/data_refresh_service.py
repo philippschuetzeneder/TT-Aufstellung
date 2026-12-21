@@ -20,8 +20,7 @@ from .db import SessionLocal, create_all
 from .models import PlayerRatingSnapshot, XttvPlayer
 from .rc_import import fetch_player_history, import_rc_player, import_rc_player_updates
 from .rc_matching import apply_matches_all
-from .xttv_db_import import import_new_reports
-from .xttv_schedule_import import drain_schedule_backlog, measure_schedule_import_gaps
+from .xttv_ledger_import import import_missing_reports
 
 logger = logging.getLogger(__name__)
 ROOT = Path(__file__).resolve().parents[2]
@@ -246,21 +245,8 @@ def _import_rc_for_players(external_ids: list[str]) -> dict:
     }
 
 
-def _schedule_scope() -> str:
-    raw = os.environ.get("DATA_REFRESH_SCHEDULE_SCOPE", "current").strip().lower()
-    return raw if raw in {"all", "current"} else "current"
-
-
-def _forward_import_limit() -> int:
-    """0 / unset = no cap on forward MEID scan during weekly refresh."""
-    raw = os.environ.get("DATA_REFRESH_FORWARD_LIMIT", "0").strip().lower()
-    if raw in {"", "0", "all", "unlimited", "none"}:
-        return 0
-    return max(int(raw), 1) if raw.isdigit() else 0
-
-
 def run_data_refresh(*, restart_server: bool = False) -> dict:
-    """Schedule gaps (current season by default) + forward MEID scan; RC if needed."""
+    """Import missing reports of the current season, then RC if needed."""
     paused, pause_reason = _refresh_paused()
     if paused:
         return {
@@ -274,63 +260,15 @@ def run_data_refresh(*, restart_server: bool = False) -> dict:
     create_all()
     started = time.monotonic()
     summary: dict = {}
-    missing_remaining = 0
-    missing_past_remaining = 0
-    schedule: dict = {}
-    forward: dict = {}
+    xttv: dict = {}
     new_meids: list = []
     data_changed = False
 
     try:
-        schedule_scope = _schedule_scope()
-        schedule = drain_schedule_backlog(schedule_scope=schedule_scope)
-        discovery = schedule.get("discovery") or {}
-        missing_remaining = int(discovery.get("missing_remaining") or 0)
-        missing_past_remaining = int(discovery.get("missing_past_remaining") or 0)
-
-        if missing_past_remaining > 0:
-            forward = {
-                "ok": True,
-                "skipped": True,
-                "reason": "schedule_past_backlog",
-                "missing_remaining": missing_remaining,
-                "missing_past_remaining": missing_past_remaining,
-                "imported": 0,
-                "imported_meids": [],
-            }
-        else:
-            forward = import_new_reports(limit=_forward_import_limit())
-
-        imported_meids = list(schedule.get("imported_meids") or []) + list(
-            forward.get("imported_meids") or []
-        )
-        xttv = {
-            "imported": len(imported_meids),
-            "imported_meids": imported_meids,
-            "schedule": schedule,
-            "forward": forward,
-        }
-        summary["xttv"] = {
-            "imported": xttv["imported"],
-            "imported_meids": imported_meids,
-            "schedule_imported": schedule.get("imported", 0),
-            "schedule_rounds": schedule.get("rounds", 0),
-            "forward_imported": forward.get("imported", 0),
-            "forward_skipped": bool(forward.get("skipped")),
-            "checked": int(schedule.get("checked") or 0) + int(forward.get("checked") or 0),
-            "errors": int(schedule.get("errors") or 0) + int(forward.get("errors") or 0),
-            "last_known_meid": forward.get("last_known_meid"),
-            "max_imported_meid": forward.get("max_imported_meid"),
-            "range": forward.get("range"),
-            "discovery": discovery,
-            "schedule_scope": schedule_scope,
-            "missing_remaining": missing_remaining,
-            "missing_past_remaining": missing_past_remaining,
-            "stopped_after_empty_streak": bool(forward.get("stopped_after_empty_streak")),
-            "scan_frontier_after": forward.get("scan_frontier_after"),
-        }
-
-        new_meids = imported_meids
+        xttv = import_missing_reports()
+        xttv.pop("found", None)  # details only matter for the dry-run listing
+        summary["xttv"] = xttv
+        new_meids = list(xttv.get("imported_meids") or [])
         rc_mapped = 0
         rc_history = {"imported": 0, "errors": 0, "targets": 0}
         rc_ok, rc_note = check_rc_connectivity()
@@ -395,13 +333,6 @@ def run_data_refresh(*, restart_server: bool = False) -> dict:
                 **rc_history,
             }
 
-        gap_final = measure_schedule_import_gaps(schedule_scope=schedule_scope)
-        missing_remaining = int(gap_final.get("missing_remaining") or 0)
-        missing_past_remaining = int(gap_final.get("missing_past_remaining") or 0)
-        summary["xttv"]["discovery_final"] = gap_final
-        summary["xttv"]["missing_remaining"] = missing_remaining
-        summary["xttv"]["missing_past_remaining"] = missing_past_remaining
-
         lineup_scope = sorted(
             set(from_new_reports) | set(external_ids_needing_rc_after_match()),
         )
@@ -423,6 +354,7 @@ def run_data_refresh(*, restart_server: bool = False) -> dict:
     except Exception as exc:
         return {
             "ok": False,
+            "data_changed": bool(new_meids),
             "error": f"{type(exc).__name__}: {exc}",
             "summary": summary,
             "elapsed_seconds": round(time.monotonic() - started, 1),
@@ -435,7 +367,8 @@ def run_data_refresh(*, restart_server: bool = False) -> dict:
     rc_stale_left = int(rc_verify.get("stale_after_match_remaining") or 0)
     rc_unmapped = int(rc_verify.get("unmapped_lineup_players") or 0)
 
-    schedule_complete = missing_past_remaining == 0
+    xttv_problems = list(xttv.get("problems") or [])
+    schedule_complete = bool(xttv.get("complete"))
     rc_complete = (
         not rc_connectivity_skip
         and rc_errors == 0
@@ -450,19 +383,12 @@ def run_data_refresh(*, restart_server: bool = False) -> dict:
         "elapsed_seconds": round(time.monotonic() - started, 1),
         "summary": summary,
         "message": (
-            f"{xttv['imported']} neue Spielberichte importiert "
-            f"(Spielplan-Drain: {schedule.get('imported', 0)} in {schedule.get('rounds', 0)} Runden, "
-            f"Forward: {forward.get('imported', 0)})."
+            f"{len(new_meids)} neue Spielberichte importiert."
             if new_meids
             else "Keine neuen Spielberichte gefunden."
         ),
     }
-    warnings: list[str] = []
-    if not schedule_complete:
-        warnings.append(
-            f"Spielplan unvollständig: {missing_past_remaining} importierbare vergangene Spiele "
-            f"fehlen noch in der DB (Spielplan-Einträge gesamt offen: {missing_remaining}).",
-        )
+    warnings: list[str] = list(xttv_problems)
     if rc_connectivity_skip:
         warnings.append("RC nicht erreichbar — keine RC-Updates in diesem Lauf.")
     elif rc_errors:
@@ -473,6 +399,8 @@ def run_data_refresh(*, restart_server: bool = False) -> dict:
         warnings.append(f"{rc_unmapped} Spieler in Aufstellungen ohne RC-Zuordnung.")
     if warnings:
         result["warning"] = " ".join(warnings)
+        if not result["ok"]:
+            result["error"] = warnings[0]
         if not new_meids:
             result["message"] = result["warning"]
 

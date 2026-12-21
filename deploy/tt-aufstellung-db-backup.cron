@@ -1,0 +1,7 @@
+# TT-Aufstellung — daily database backup, one hour before the Monday refresh
+# Install: sudo cp deploy/tt-aufstellung-db-backup.cron /etc/cron.d/tt-aufstellung-db-backup
+SHELL=/bin/bash
+PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+CRON_TZ=Europe/Vienna
+
+0 3 * * * root /bin/bash /opt/tt-aufstellung/scripts/backup-prod-db.sh >> /opt/tt-aufstellung/logs/cron-db-backup.log 2>&1
