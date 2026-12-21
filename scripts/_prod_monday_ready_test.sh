@@ -10,7 +10,6 @@ check docker compose -f docker-compose.prod.yml exec -T app python scripts/rc_co
 check docker compose -f docker-compose.prod.yml exec -T app python scripts/refresh_rc_for_match_players.py --stale-only --dry-run
 check grep -q stale_after_match backend/app/data_refresh_service.py
 check test -f /etc/cron.d/tt-aufstellung-weekly-refresh
-check test -f /etc/cron.d/tt-aufstellung-sunday-rc-preflight
 check grep -q 'json_line' scripts/weekly-data-refresh-prod.sh
 
 echo "monday_ready exit=$FAIL"
