@@ -131,6 +131,7 @@
 }
 
 .setup-card .setup-heading {
+  font-weight: 800;
   margin: 10px 0 6px;
   font-size: 0.95rem;
 }
