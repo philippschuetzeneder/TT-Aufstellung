@@ -4,7 +4,7 @@ import { adminRequestHeaders, applyAdminTokenFromUrl, bindAdminTokenInput, readA
 /** Set true to show Admin-Token field and Daten-Refresh in the header again. */
 export const SHOW_HEADER_ADMIN_UI = false;
 
-const DEFAULT_LEAGUE = '411 RK Linz Umg. / MV Mitte';
+const DEFAULT_LEAGUE = '421 RK Linz Umg. / MV Ost';
 export const LEAGUE_STORAGE_KEY = 'tt-aufstellung-league';
 
 export function readStoredLeague() {

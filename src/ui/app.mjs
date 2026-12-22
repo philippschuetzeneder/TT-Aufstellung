@@ -2,8 +2,8 @@ import { bindHeaderLeague, bindHeaderRefresh, bindHeaderAdminToken, escapeHtml, 
 import { adminRequestHeaders, applyAdminTokenFromUrl } from './admin-auth.mjs';
 import { keepFocus } from './focus.mjs';
 
-const DEFAULT_LEAGUE = '411 RK Linz Umg. / MV Mitte';
-const DEFAULT_OWN_TEAM = 'Tragwein/Kamig 3';
+const DEFAULT_LEAGUE = '421 RK Linz Umg. / MV Ost';
+const DEFAULT_OWN_TEAM = 'Tragwein/Kamig 2';
 
 const state = {
   leagues: [],
