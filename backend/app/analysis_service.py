@@ -76,6 +76,8 @@ def clear_analysis_runtime_caches() -> None:
     _global_strength_support_cache.clear()
     _match_rounds_ago_cache.clear()
     _cohesion_lineup_cache.clear()
+    from .engine_service import clear_models
+    clear_models()
 DEFAULT_RC_RATING = 1200.0
 TREND_MIN_RC = -100.0
 TREND_MAX_RC = 100.0

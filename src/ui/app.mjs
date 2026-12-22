@@ -652,19 +652,25 @@ function infoSummaryHtml(summary) {
   return `<div class="info-meta-grid">${metaRows.map(([label, value]) => `<div class="info-meta-row"><span>${escapeHtml(label)}</span><strong>${escapeHtml(value)}</strong></div>`).join('')}</div><div class="info-player-cards">${playerCards}</div>`;
 }
 
-function formatLossPp(lossPp) {
-  const loss = Number(lossPp);
-  if (!Number.isFinite(loss) || loss <= 0) return '<0,05';
-  if (loss < 0.05) return `-${loss.toFixed(2).replace('.', ',')}`;
-  return `-${loss.toFixed(1).replace('.', ',')}`;
+/** Relative difference in win chance: 60 % instead of 50 % = 20 % higher. */
+function relativePercent(win, reference) {
+  const value = (Number(win) / Number(reference) - 1) * 100;
+  return Number(reference) > 0 && Number.isFinite(value) ? value : null;
+}
+
+function formatRelative(value) {
+  const amount = Math.abs(value);
+  return `${amount.toFixed(amount > 0 && amount < 0.05 ? 2 : 1).replace('.', ',')} %`;
 }
 
 function altLineupsHtml(recommendations) {
   const items = (recommendations || []).slice(1, 6);
   if (!items.length) return '<p class="muted">Keine weiteren Aufstellungen.</p>';
   return `<ol class="prediction-list">${items.map((x) => {
-    const lossText = formatLossPp(x.loss_pp_vs_optimal);
-    return `<li><div class="recommendation-rank">#${x.rank}</div><div class="recommendation-names">${ownLineup(x.own_player_ids, x.players)}</div><strong class="alt-lineup-loss">${lossText} %</strong></li>`;
+    const best = Number(recommendations[0].team_win_probability);
+    const loss = relativePercent(best - Number(x.loss_pp_vs_optimal) / 100, best);
+    const lossText = loss == null ? '' : `-${formatRelative(loss)}`;
+    return `<li><div class="recommendation-rank">#${x.rank}</div><div class="recommendation-names">${ownLineup(x.own_player_ids, x.players)}</div><strong class="alt-lineup-loss">${lossText}</strong></li>`;
   }).join('')}</ol>`;
 }
 
@@ -717,7 +723,7 @@ function resultHtml() {
     return `${loadingOverlay}<div class="optimal-result${state.analysisLoading ? ' is-updating' : ''}">${warningBanner}<div class="optimal-label">Reihenfolge nach RC-Stärke</div><div class="optimal-players">${ownLineup(b.own_player_ids, b.players)}</div></div>`;
   }
   const lineupHtml = state.editMode ? `${editableLineupHtml()}${editableDoublesHtml()}` : `<div class="optimal-players">${ownLineup(b.own_player_ids, b.players)}${ownDoublesLineupHtml()}</div>`;
-  const comparison = state.editMode && state.result?.optimal_recommendation && state.optimalResult?.recommendation ? `<div class="edit-comparison">Optimal: ${pct(state.optimalResult.recommendation.team_win_probability)} · <span class="edit-deviation">Abweichung zu Optimal: ${((Number(b.team_win_probability) - Number(state.optimalResult.recommendation.team_win_probability)) * 100).toFixed(1).replace('.', ',')} %</span></div><button type="button" class="secondary reset-edit-button" data-action="reset-edit" ${state.analysisLoading ? 'disabled' : ''}>Zurück zur optimalen Aufstellung</button>` : '';
+  const comparison = state.editMode && state.result?.optimal_recommendation && state.optimalResult?.recommendation ? `<div class="edit-comparison">Optimal: ${pct(state.optimalResult.recommendation.team_win_probability)} · <span class="edit-deviation">${formatRelative(Math.min(0, relativePercent(b.team_win_probability, state.optimalResult.recommendation.team_win_probability) ?? 0))} niedrigere Siegchance als optimal</span></div><button type="button" class="secondary reset-edit-button" data-action="reset-edit" ${state.analysisLoading ? 'disabled' : ''}>Zurück zur optimalen Aufstellung</button>` : '';
   const resultClass = state.editMode ? 'fixed editing' : (state.result?.optimal_recommendation ? 'fixed' : '');
   const staleClass = state.analysisLoading ? ' is-updating' : '';
   return `${loadingOverlay}<div class="optimal-result ${resultClass}${staleClass}">${warningBanner}<div class="optimal-label">Empfohlene Eigene Aufstellung</div>${lineupHtml}${resultMetricsHtml(b)}${lineupMetricsHtml(b, state.optimalResult?.recommendation || b)}<div class="probability-breakdown"><span>Unentschieden ${pct(b.team_draw_probability)}</span><span>Niederlage ${pct(b.team_loss_probability)}</span></div>${comparison}</div>${!state.editMode ? explanationHtml(state.result.explanation) : ''}${!state.editMode ? collapsible('moreInfo', 'Mehr Info', infoSummaryHtml(summary), rcHint) : ''}${opp && !isPhaseThreeReady() ? `<div class="opponent-prediction"><div class="optimal-label">Wahrscheinlichste gegnerische Aufstellung</div><div class="muted small-text">${pct(opp.probability)} Wahrscheinlichkeit</div><div class="optimal-players">${opponentLineup(opp)}</div></div>` : ''}${alternatives}`;
@@ -890,26 +896,24 @@ function bindEditableLineupControls() {
   });
 }
 
-function formatAdvantagePp(pp) {
-  const value = Number(pp);
-  if (!Number.isFinite(value) || value <= 0) return '0,0';
-  return value.toFixed(1).replace('.', ',');
+function lineupMetricLine(win, reference, label) {
+  const gain = relativePercent(win, reference);
+  if (gain == null) return '';
+  return `<div class="result-lineup-metric"><strong>${formatRelative(Math.max(0, gain))} höhere Siegchance</strong> als mit ${escapeHtml(label)}</div>`;
 }
 
-function lineupMetricLine(label, pp) {
-  return `<div class="result-lineup-metric">${escapeHtml(label)}: <strong>${formatAdvantagePp(pp)} %</strong></div>`;
-}
-
-function lineupMetricsHtml(recommendation, spreadRecommendation = recommendation) {
-  const metrics = [];
+/** ``best`` carries the comparison values; in edit mode ``recommendation`` is the edited line-up. */
+function lineupMetricsHtml(recommendation, best = recommendation) {
+  const win = Number(recommendation?.team_win_probability);
+  const lines = [];
+  if (best?.lineup_spread_pp != null) {
+    lines.push(lineupMetricLine(win, Number(best.team_win_probability) - best.lineup_spread_pp / 100, 'der schlechtesten Aufstellung'));
+  }
   if (recommendation?.advantage_vs_strength_lineup_pp != null) {
-    metrics.push(lineupMetricLine('Vorteil gegenüber reiner RC-Stärke-Reihenfolge (Aufstellung nach Stärke)', recommendation.advantage_vs_strength_lineup_pp));
+    lines.push(lineupMetricLine(win, win - recommendation.advantage_vs_strength_lineup_pp / 100, 'der Reihenfolge nach RC-Stärke'));
   }
-  if (spreadRecommendation?.lineup_spread_pp != null) {
-    metrics.push(lineupMetricLine('Vorteil gegenüber schlechtester Aufstellung', spreadRecommendation.lineup_spread_pp));
-  }
-  if (!metrics.length) return '';
-  return `<div class="result-lineup-metrics-block"><div class="result-lineup-metrics">${metrics.join('')}</div></div>`;
+  const html = lines.join('');
+  return html ? `<div class="result-lineup-metrics-block"><div class="result-lineup-metrics">${html}</div></div>` : '';
 }
 
 function resultMetricsHtml(recommendation) {

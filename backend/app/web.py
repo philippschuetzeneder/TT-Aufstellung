@@ -1,12 +1,13 @@
 from __future__ import annotations
-import json, os, socket, urllib.request, re
+import json, os, socket, sys, threading, urllib.request, re
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, unquote, urlparse
 from bs4 import BeautifulSoup
 from .analytics_service import league_player_stats, lineup_stats, matchup_matrix, matchup_stats, player_stats, player_profile
 from .analytics_validation_service import validate_analytics
-from .analysis_service import analyze_lineup
+from .engine_service import warm_up
+from .lineup_analysis import analyze as analyze_lineup
 from .analysis_cache import start_background_refresh, refresh_analysis_cache
 from .player_analysis_service import list_leagues, list_players, list_teams
 from .db import database_health, SessionLocal, create_all
@@ -305,7 +306,14 @@ class Handler(BaseHTTPRequestHandler):
         if target is None:return self.send_error(404)
         content=target.read_bytes(); self.send_response(200); self.send_header("Content-Type",STATIC_TYPES[target.suffix]+"; charset=utf-8"); self.send_header("Cache-Control","no-store, no-cache, must-revalidate, max-age=0"); self.send_header("Pragma","no-cache"); self.send_header("Content-Length",str(len(content))); self.end_headers(); self._write_body(content)
 
+class Server(ThreadingHTTPServer):
+    # The default of 5 refuses connections while the models are being built after a restart.
+    request_queue_size = 128
+    daemon_threads = True
+
 def main():
+    # Requests get their turn more often while the models are being built in the background.
+    sys.setswitchinterval(0.0005)
     create_all()
-    start_background_refresh(); ThreadingHTTPServer(("0.0.0.0",int(os.environ.get("PORT","10000"))),Handler).serve_forever()
+    start_background_refresh(); threading.Thread(target=warm_up, name="engine-warm-up", daemon=True).start(); Server(("0.0.0.0",int(os.environ.get("PORT","10000"))),Handler).serve_forever()
 if __name__=="__main__":main()
