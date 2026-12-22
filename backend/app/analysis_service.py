@@ -67,7 +67,7 @@ MEDIUM_GROUP_MIN_MATCHES = 4
 _global_strength_support_cache: dict[str, tuple[float, float, float, int]] = {}
 _lineup_cohesion_cache: dict[tuple[str, str], tuple[int, float, int, float]] = {}
 _cohesion_lineup_cache: dict[str, list[tuple[set[str], float]]] = {}
-_match_rounds_ago_cache: dict[tuple[str, str], dict[int, int]] = {}
+_match_rounds_ago_cache: dict[tuple, dict] = {}
 
 
 def clear_analysis_runtime_caches() -> None:
@@ -112,7 +112,7 @@ H2H_LEGACY_WEIGHT_BASE = 0.35
 H2H_LEGACY_WEIGHT_GAMES_DIV = 6.0
 # 0 = pure shrinkage toward RC base, 1 = legacy weighted direct record, 0.5 = midpoint.
 H2H_SHRINKAGE_BLEND = 0.5
-MODEL_VERSION = 'rc-h2h-homeaway-v36-sharpen-blend'
+MODEL_VERSION = 'rc-h2h-homeaway-v37-team-rounds'
 
 # Safe XTTV date parsing — invalid or missing dates become NULL instead of aborting SQL.
 _SQL_MATCH_DAY = (
@@ -342,8 +342,12 @@ def _lineup_recency_weight_by_rounds(rounds_ago: int | float) -> float:
     return math.pow(0.5, age / LINEUP_RECENCY_HALF_LIFE_MATCHES)
 
 
-def _build_match_rounds_ago(db, ref_date) -> dict[int, int]:
-    """Map match_id -> rounds before ref_date (0 = most recent completed round)."""
+def _build_side_rounds_ago(db, ref_date) -> dict[tuple[int, str], int]:
+    """Map (match_id, side) -> rounds that team has played since (0 = its latest match).
+
+    Counted per team: a list across all leagues would age every lineup by
+    dozens of "rounds" within a single evening and erase its history.
+    """
     ref_date = ref_date or _reference_date(db)
     cache_key = (str(ref_date), str(_cutoff(ref_date, STATS_YEARS)))
     cached = _match_rounds_ago_cache.get(cache_key)
@@ -351,16 +355,20 @@ def _build_match_rounds_ago(db, ref_date) -> dict[int, int]:
         return cached
     rows = db.execute(
         text(f"""
-        SELECT m.id AS match_id
-        FROM xttv_matches m
-        WHERE {_SQL_MATCH_DAY} IS NOT NULL
-          AND {_SQL_MATCH_DAY} <= :ref_date
-          AND {_MATCH_DAY_FILTER}
-        ORDER BY {_SQL_MATCH_DAY} DESC, m.id DESC
+        SELECT match_id, side,
+               ROW_NUMBER() OVER (PARTITION BY team ORDER BY match_day DESC, match_id DESC) - 1 AS rounds_ago
+        FROM (
+            SELECT m.id AS match_id, s.side, s.team, {_SQL_MATCH_DAY} AS match_day
+            FROM xttv_matches m
+            CROSS JOIN LATERAL (VALUES ('home', m.home_team), ('away', m.away_team)) AS s(side, team)
+            WHERE s.team IS NOT NULL
+              AND {_SQL_MATCH_DAY} <= :ref_date
+              AND {_MATCH_DAY_FILTER}
+        ) sides
         """),
         {'ref_date': ref_date, 'cutoff': _cutoff(ref_date, STATS_YEARS)},
     ).mappings()
-    result = {int(row['match_id']): idx for idx, row in enumerate(rows)}
+    result = {(int(row['match_id']), row['side']): int(row['rounds_ago']) for row in rows}
     _match_rounds_ago_cache[cache_key] = result
     return result
 
@@ -394,6 +402,7 @@ def _lineup_recency_weight(
     ref_date,
     *,
     match_id=None,
+    side=None,
     rounds_ago=None,
     rounds_map=None,
 ):
@@ -402,7 +411,7 @@ def _lineup_recency_weight(
     if rounds_ago is not None:
         return _lineup_recency_weight_by_rounds(rounds_ago)
     if match_id is not None and rounds_map is not None:
-        idx = rounds_map.get(int(match_id))
+        idx = rounds_map.get(int(match_id) if side is None else (int(match_id), side))
         if idx is not None:
             return _lineup_recency_weight_by_rounds(idx)
     # Unknown round index: moderate stale weight (avoid calendar-day fallback).
@@ -1411,7 +1420,7 @@ def _known_quartet_lineup_scenarios(db, player_ids, ref_date=None, team=None):
     rounds_map = (
         _build_team_match_rounds_ago(db, team, ref_date)
         if team
-        else _build_match_rounds_ago(db, ref_date)
+        else _build_side_rounds_ago(db, ref_date)
     )
     ids = [str(x) for x in player_ids]
     bind_names = [f'known_id_{i}' for i in range(len(ids))]
@@ -1447,7 +1456,7 @@ def _known_quartet_lineup_scenarios(db, player_ids, ref_date=None, team=None):
         by_side = defaultdict(dict)
         for row in players:
             by_side[row['side']][str(row['player_id'])] = row
-        for side_players in by_side.values():
+        for side, side_players in by_side.items():
             if set(side_players) != required:
                 continue
             order = [None] * 4
@@ -1461,7 +1470,7 @@ def _known_quartet_lineup_scenarios(db, player_ids, ref_date=None, team=None):
             if valid and all(order):
                 counts[tuple(order)] += _lineup_recency_weight(
                     players[0].get('match_date'), ref_date,
-                    match_id=match_id, rounds_map=rounds_map,
+                    match_id=match_id, side=None if team else side, rounds_map=rounds_map,
                 )
 
     total = sum(counts.values())
@@ -1474,7 +1483,7 @@ def _load_player_position_priors(db, player_ids, ref_date=None, team=None):
     """Recency-weighted, smoothed per-player singles position rates (team-scoped or cross-team)."""
     ref_date = ref_date or _reference_date(db)
     stats_cutoff = _cutoff(ref_date, STATS_YEARS)
-    rounds_map = _build_match_rounds_ago(db, ref_date)
+    rounds_map = _build_side_rounds_ago(db, ref_date)
     ids = [str(x) for x in player_ids]
     bind_names = [f'pid_{i}' for i in range(len(ids))]
     id_params = {name: value for name, value in zip(bind_names, ids)}
@@ -1487,7 +1496,7 @@ def _load_player_position_priors(db, player_ids, ref_date=None, team=None):
         )
         params['team'] = team
     rows = db.execute(text(f"""
-        SELECT mp.external_player_id::text AS player_id, mp.position,
+        SELECT mp.external_player_id::text AS player_id, mp.position, mp.side,
                m.id AS match_id, m.match_date
         FROM xttv_matches m
         JOIN match_players mp ON mp.match_id = m.id
@@ -1504,7 +1513,7 @@ def _load_player_position_priors(db, player_ids, ref_date=None, team=None):
         if pid in counts and idx is not None:
             weight = _lineup_recency_weight(
                 row.get('match_date'), ref_date,
-                match_id=row.get('match_id'), rounds_map=rounds_map,
+                match_id=row.get('match_id'), side=row.get('side'), rounds_map=rounds_map,
             )
             counts[pid][idx] += weight
             raw_counts[pid][idx] += 1
@@ -1712,7 +1721,7 @@ def _cohesion_lineups(db, ref_date):
     cached = _cohesion_lineup_cache.get(key)
     if cached is not None:
         return cached
-    rounds_map = _build_match_rounds_ago(db, ref_date)
+    rounds_map = _build_side_rounds_ago(db, ref_date)
     rows = db.execute(text(f"""
         SELECT m.id AS match_id, m.match_date, mp.side, mp.external_player_id::text AS player_id
         FROM xttv_matches m
@@ -1724,7 +1733,7 @@ def _cohesion_lineups(db, ref_date):
     for row in rows:
         entry = by_lineup.setdefault(
             (row['match_id'], row['side']),
-            {'players': set(), 'match_date': row['match_date'], 'match_id': row['match_id']},
+            {'players': set(), 'match_date': row['match_date'], 'match_id': row['match_id'], 'side': row['side']},
         )
         entry['players'].add(str(row['player_id']))
     indexed = [
@@ -1732,7 +1741,7 @@ def _cohesion_lineups(db, ref_date):
             entry['players'],
             _lineup_recency_weight(
                 entry['match_date'], ref_date,
-                match_id=entry['match_id'], rounds_map=rounds_map,
+                match_id=entry['match_id'], side=entry['side'], rounds_map=rounds_map,
             ),
         )
         for entry in by_lineup.values()
@@ -2907,6 +2916,7 @@ def _build_info_summary(
             profiles,
             matchups,
             False,
+            use_spieltyp=use_spieltyp,
         )
         away = _expected_singles_wins_for_lineup(
             own_order, scenarios, away_matchup, False, schedule_orientation,
