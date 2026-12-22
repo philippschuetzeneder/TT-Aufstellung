@@ -913,15 +913,23 @@ function bindEditableLineupControls() {
   });
 }
 
+/** Smaller advantages are not shown. */
+const MIN_SHOWN_ADVANTAGE_PERCENT = 1;
+/** Above this win chance the order hardly matters; a note replaces the advantages. */
+const ONE_SIDED_WIN_CHANCE = 0.8;
+
 function lineupMetricLine(win, reference, label) {
   const gain = relativePercent(win, reference);
-  if (gain == null) return '';
-  return `<div class="result-lineup-metric"><strong>${formatRelative(Math.max(0, gain))} höhere Siegchance</strong> als mit ${escapeHtml(label)}</div>`;
+  if (gain == null || gain < MIN_SHOWN_ADVANTAGE_PERCENT) return '';
+  return `<div class="result-lineup-metric"><strong>${formatRelative(gain)} höhere Siegchance</strong> als mit ${escapeHtml(label)}</div>`;
 }
 
 /** ``best`` carries the comparison values; in edit mode ``recommendation`` is the edited line-up. */
 function lineupMetricsHtml(recommendation, best = recommendation) {
   const win = Number(recommendation?.team_win_probability);
+  if (win > ONE_SIDED_WIN_CHANCE) {
+    return lineupMetricsBlock('<div class="result-lineup-metric">Bei sehr einseitigen Partien und klaren Ergebnissen macht die Aufstellung wenig Unterschied.</div>');
+  }
   const lines = [];
   if (best?.lineup_spread_pp != null) {
     lines.push(lineupMetricLine(win, Number(best.team_win_probability) - best.lineup_spread_pp / 100, 'der schlechtesten Aufstellung'));
@@ -929,7 +937,10 @@ function lineupMetricsHtml(recommendation, best = recommendation) {
   if (recommendation?.advantage_vs_strength_lineup_pp != null) {
     lines.push(lineupMetricLine(win, win - recommendation.advantage_vs_strength_lineup_pp / 100, 'der Reihenfolge nach RC-Stärke'));
   }
-  const html = lines.join('');
+  return lineupMetricsBlock(lines.join(''));
+}
+
+function lineupMetricsBlock(html) {
   return html ? `<div class="result-lineup-metrics-block"><div class="result-lineup-metrics">${html}</div></div>` : '';
 }
 
