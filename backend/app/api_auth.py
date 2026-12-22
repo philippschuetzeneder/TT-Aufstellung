@@ -30,6 +30,8 @@ ADMIN_HEAVY_READ_PATHS = frozenset({
     "/api/analytics/matchups",
     "/api/analytics/matchup-matrix",
     "/api/xttv/player-find",
+    "/api/db/match",
+    "/api/spieltyp",
     "/api/xttv/player-master-status",
     "/api/analytics/validate",
     "/api/rc/match-dry-run",

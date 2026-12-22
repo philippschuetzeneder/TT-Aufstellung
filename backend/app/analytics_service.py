@@ -11,12 +11,11 @@ from sqlalchemy.orm import selectinload
 
 from .analysis_cache import ensure_analysis_cache, ensure_analysis_schema
 from .db import SessionLocal, create_all
-from .models import MatchGame, MatchPlayer, PlayerRatingSnapshot, XttvMatch, XttvPlayer
+from .models import MatchPlayer, PlayerRatingSnapshot, XttvMatch, XttvPlayer
 from .analysis_service import (
     _compute_trend_metrics,
     _recent_singles_window,
     _parse_match_date,
-    _weighted_rc_momentum,
     _win_rate,
 )
 from .player_analysis_service import _league_group, _season_label, resolve_latest_league_season

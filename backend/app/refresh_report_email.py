@@ -113,7 +113,7 @@ def build_plain_text(
     meids = xttv.get("imported_meids") or []
 
     lines = [
-        f"TT-Aufstellung — Wöchentliches Daten-Update",
+        "TT-Aufstellung — Wöchentliches Daten-Update",
         f"Status: {label}",
         f"Zeitpunkt: {when.strftime('%Y-%m-%d %H:%M:%S %Z')}",
         "",
@@ -349,7 +349,7 @@ def send_shell_failure_report(
         "message": error_message,
         "summary": {},
     }
-    note = f"Shell/Host-Fehler vor Abschluss des Refresh-Laufs."
+    note = "Shell/Host-Fehler vor Abschluss des Refresh-Laufs."
     if log_excerpt:
         note = f"{note}\n\nLog-Auszug:\n{log_excerpt[-4000:]}"
     return send_weekly_refresh_report(result, restart_done=False, host_note=note, when=when)

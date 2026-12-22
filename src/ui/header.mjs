@@ -1,3 +1,4 @@
+import { keepFocus } from './focus.mjs';
 import { adminRequestHeaders, applyAdminTokenFromUrl, bindAdminTokenInput, readAdminToken, storeAdminToken } from './admin-auth.mjs';
 
 /** Set true to show Admin-Token field and Daten-Refresh in the header again. */
@@ -63,12 +64,30 @@ function filterLeagueModal(query) {
 
 function closeLeagueModal() {
   const modal = document.querySelector('#header-league-modal');
-  if (!modal) return;
+  if (!modal || modal.hidden) return;
   modal.hidden = true;
   document.body.classList.remove('league-modal-open');
   const search = document.querySelector('#header-league-search');
   if (search) search.value = '';
   filterLeagueModal('');
+  document.querySelector('#header-league-trigger')?.focus({ preventScroll: true });
+}
+
+/** Escape closes, Tab stays inside the dialog. */
+function handleModalKeys(event) {
+  if (event.key === 'Escape') {
+    event.preventDefault();
+    closeLeagueModal();
+    return;
+  }
+  if (event.key !== 'Tab') return;
+  const panel = event.currentTarget.querySelector('.header-league-modal-panel');
+  const items = [...panel.querySelectorAll('input, button')].filter((el) => !el.disabled && !el.hidden);
+  const edge = event.shiftKey ? items[0] : items.at(-1);
+  if (document.activeElement === edge) {
+    event.preventDefault();
+    (event.shiftKey ? items.at(-1) : items[0]).focus();
+  }
 }
 
 function openLeagueModal() {
@@ -124,6 +143,7 @@ export function renderHeaderLeague(leagues, league, {
   const adminTokenHtml = SHOW_HEADER_ADMIN_UI && adminRequired
     ? `<label class="header-admin-token"><span class="header-admin-token-label">Admin-Token</span><input type="password" id="header-admin-token" class="header-admin-token-input" placeholder="für Daten-Refresh" value="${escapeHtml(readAdminToken())}" ${disabled || dataRefreshRunning ? 'disabled' : ''} autocomplete="off"></label>`
     : '';
+  keepFocus(host, () => {
   host.innerHTML = `
     ${controlsRefresh}
     ${adminTokenHtml}
@@ -135,11 +155,11 @@ export function renderHeaderLeague(leagues, league, {
       </button>
       <select id="header-league" class="header-league-select header-league-select-native" ${disabled || dataRefreshRunning ? 'disabled' : ''} aria-hidden="true" tabindex="-1">${options}</select>
       <div id="header-league-modal" class="header-league-modal" hidden>
-        <button type="button" class="header-league-modal-backdrop" id="header-league-modal-backdrop" aria-label="Schließen"></button>
+        <button type="button" class="header-league-modal-backdrop" id="header-league-modal-backdrop" tabindex="-1" aria-label="Schließen"></button>
         <div class="header-league-modal-panel" role="dialog" aria-modal="true" aria-labelledby="header-league-modal-title">
           <div class="header-league-modal-head">
             <h2 id="header-league-modal-title">Liga wählen</h2>
-            <input type="search" id="header-league-search" class="header-league-search" placeholder="Liga suchen …" autocomplete="off" enterkeyhint="search">
+            <input type="search" id="header-league-search" class="header-league-search" placeholder="Liga suchen …" aria-label="Liga suchen" autocomplete="off" enterkeyhint="search">
             <button type="button" class="header-league-modal-close" id="header-league-modal-close" aria-label="Schließen">×</button>
           </div>
           <div class="header-league-modal-list" id="header-league-modal-list">${modalOptions}<p class="header-league-empty" hidden>Keine Liga gefunden.</p></div>
@@ -148,6 +168,7 @@ export function renderHeaderLeague(leagues, league, {
     </div>
     ${controlsNav}
   `;
+  });
 }
 
 export function bindHeaderRefresh(onRefresh) {
@@ -209,12 +230,6 @@ export function bindHeaderLeague(onChange) {
 
   if (searchInput) {
     searchInput.addEventListener('input', () => filterLeagueModal(searchInput.value));
-    searchInput.addEventListener('keydown', (event) => {
-      if (event.key === 'Escape') {
-        event.preventDefault();
-        closeLeagueModal();
-      }
-    });
   }
 
   if (trigger) {
@@ -238,6 +253,7 @@ export function bindHeaderLeague(onChange) {
     });
   });
 
+  modal?.addEventListener('keydown', handleModalKeys);
   backdrop?.addEventListener('click', closeLeagueModal);
   closeBtn?.addEventListener('click', closeLeagueModal);
 }

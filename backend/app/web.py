@@ -14,7 +14,7 @@ from .db import database_health, SessionLocal, create_all
 from .db_routes import get_match
 from .validation_service import validate_database
 from .xttv_import import MATCH_URL, fetch_match, inspect_html
-from .xttv_db_import import DEFAULT_LIMIT, REFERENCE_MEID, import_one, import_new_reports, player_master_status, scan_import_reports
+from .xttv_db_import import DEFAULT_LIMIT, import_one, import_new_reports, player_master_status, scan_import_reports
 from .xttv_parser import parse_match
 from .rc_import import import_rc_player, fetch_player_history, parse_player_history, bulk_import_rc
 from .rc_matching import dry_run as rc_matching_dry_run, dry_run_all as rc_matching_dry_run_all
@@ -25,15 +25,33 @@ from .models import XttvPlayer, PlayerRatingSnapshot
 from .data_refresh_service import run_data_refresh
 from .doubles_service import suggest_pairs as suggest_double_pairs
 from .spieltyp_service import bulk_import_text, list_spieltyp
+from .query_cache import cached
 from .api_auth import admin_required, extract_admin_token, path_requires_admin, token_is_valid
+# Public answers that only change with a data update.
+list_leagues, list_teams, list_players, league_player_stats, player_profile, suggest_double_pairs = (
+    cached(f) for f in (list_leagues, list_teams, list_players, league_player_stats, player_profile, suggest_double_pairs)
+)
 ROOT=Path(__file__).resolve().parents[2]
 RUNTIME_VERSION = "orientation-v9-incremental-frontier"
 SOURCE_COMMIT = os.environ.get("SOURCE_COMMIT", "").strip() or "unknown"
-STATIC_TYPES = {".html": "text/html", ".css": "text/css", ".mjs": "text/javascript", ".js": "text/javascript"}
+STATIC_TYPES = {".html": "text/html", ".css": "text/css", ".mjs": "text/javascript", ".js": "text/javascript", ".svg": "image/svg+xml"}
+PUBLIC_PAGES = frozenset({"index.html", "statistiken.html", "beschreibung.html", "impressum.html", "datenschutz.html"})
+# Tools of the operator, opened with ?admin_token=...
+ADMIN_PAGES = frozenset({"spieltyp-eingabe.html", "xttv-auto-import.html"})
+SECURITY_HEADERS = {
+    "X-Content-Type-Options": "nosniff",
+    "X-Frame-Options": "DENY",
+    "Referrer-Policy": "strict-origin-when-cross-origin",
+    "Permissions-Policy": "camera=(), microphone=(), geolocation=()",
+}
+CONTENT_SECURITY_POLICY = (
+    "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; "
+    "object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'"
+)
 
 
-def static_file(url_path: str) -> Path | None:
-    """Only top-level HTML pages and src/ui are public; never backend code or scripts."""
+def static_file(url_path: str, *, admin: bool = False) -> Path | None:
+    """Only the listed pages and src/ui are served; never backend code or scripts."""
     rel = "index.html" if url_path in ("", "/") else unquote(url_path).lstrip("/")
     try:
         target = (ROOT / rel).resolve()
@@ -42,7 +60,7 @@ def static_file(url_path: str) -> Path | None:
     except (OSError, ValueError):
         return None
     if target.parent == ROOT and target.suffix == ".html":
-        return target
+        return target if target.name in PUBLIC_PAGES or (admin and target.name in ADMIN_PAGES) else None
     return target if target.is_relative_to(ROOT / "src" / "ui") else None
 
 def http_fetch(url,timeout=20):
@@ -98,6 +116,13 @@ def rc_snapshot_check(player_id:int):
         return {"ok":True,"player":{"db_id":player.id,"external_player_id":player.external_player_id,"rc_player_id":player.rc_player_id,"name":player.name,"club":player.club},"snapshot_count":len(snapshots),"unique_observation_keys":unique_keys,"first_observed_at":dates[0] if dates else None,"last_observed_at":dates[-1] if dates else None,"min_rating":min(ratings) if ratings else None,"max_rating":max(ratings) if ratings else None,"missing_deviation_count":sum(1 for v in deviations if v is None),"duplicate_dates":sorted({d for d in dates if dates.count(d)>1}),"first_5":[{"observed_at":s.observed_at.isoformat(),"rc_rating":s.rc_rating,"rc_deviation":s.rc_deviation} for s in snapshots[:5]],"last_5":[{"observed_at":s.observed_at.isoformat(),"rc_rating":s.rc_rating,"rc_deviation":s.rc_deviation} for s in snapshots[-5:]]}
 
 class Handler(BaseHTTPRequestHandler):
+    server_version = "TT-Aufstellung"
+    sys_version = ""
+    timeout = 30  # a stalled client must not keep a thread forever
+    def end_headers(self):
+        for name, value in SECURITY_HEADERS.items():
+            self.send_header(name, value)
+        super().end_headers()
     def send_json(self,payload,status=200):
         data=json.dumps(payload,ensure_ascii=False,default=str).encode("utf-8"); self.send_response(status); self.send_header("Content-Type","application/json; charset=utf-8"); self.send_header("Cache-Control","no-store, no-cache, must-revalidate, max-age=0"); self.send_header("Pragma","no-cache"); self.send_header("Content-Length",str(len(data))); self.end_headers(); self._write_body(data)
     def _write_body(self, data: bytes) -> None:
@@ -233,7 +258,7 @@ class Handler(BaseHTTPRequestHandler):
                 ids=[v.strip() for v in raw_ids.split(",") if v.strip()]
                 team=query.get("team",[""])[0].strip() or None
                 league=query.get("league",[None])[0]
-                return self.send_json(suggest_double_pairs(ids, team=team, league=league))
+                return self.send_json(suggest_double_pairs(tuple(ids), team=team, league=league))
             if parsed.path=="/api/spieltyp":
                 raw_ids=query.get("pass_ids",[""])[0]
                 pass_ids=[v.strip() for v in raw_ids.split(",") if v.strip()] if raw_ids else None
@@ -298,22 +323,27 @@ class Handler(BaseHTTPRequestHandler):
                 raw_rc_id=query.get("player_id",[""])[0].strip()
                 if not raw_rc_id or not raw_rc_id.isdigit():return self.send_json({"ok":False,"error":"player_id must be a numeric RatingsCentral player ID"},400)
                 return self.send_json(import_rc_player(int(raw_rc_id),xttv_player_id=query.get("xttv_player_id",[None])[0],xttv_external_player_id=query.get("xttv_external_player_id",[None])[0],xttv_name=query.get("xttv_name",[None])[0],xttv_club=query.get("xttv_club",[None])[0]))
+        except ConnectionError:raise
         except ValueError as exc:return self.send_json({"ok":False,"error":str(exc)},400)
         except Exception as exc:return self.send_json({"ok":False,"error":f"{type(exc).__name__}: {exc}"},500)
         if parsed.path.startswith("/api/"):
             return self._api_not_found()
-        target=static_file(parsed.path)
+        admin=not admin_required() or token_is_valid(query.get("admin_token",[""])[0].strip())
+        target=static_file(parsed.path,admin=admin)
         if target is None:return self.send_error(404)
-        content=target.read_bytes(); self.send_response(200); self.send_header("Content-Type",STATIC_TYPES[target.suffix]+"; charset=utf-8"); self.send_header("Cache-Control","no-store, no-cache, must-revalidate, max-age=0"); self.send_header("Pragma","no-cache"); self.send_header("Content-Length",str(len(content))); self.end_headers(); self._write_body(content)
+        content=target.read_bytes(); self.send_response(200); self.send_header("Content-Type",STATIC_TYPES[target.suffix]+"; charset=utf-8"); target.name in ADMIN_PAGES or self.send_header("Content-Security-Policy",CONTENT_SECURITY_POLICY); self.send_header("Cache-Control","no-store, no-cache, must-revalidate, max-age=0"); self.send_header("Pragma","no-cache"); self.send_header("Content-Length",str(len(content))); self.end_headers(); self._write_body(content)
 
 class Server(ThreadingHTTPServer):
     # The default of 5 refuses connections while the models are being built after a restart.
     request_queue_size = 128
     daemon_threads = True
 
+    def handle_error(self, request, client_address):
+        # Somebody closed the page before the answer was complete: nothing to report.
+        if not isinstance(sys.exc_info()[1], (ConnectionError, TimeoutError)):
+            super().handle_error(request, client_address)
+
 def main():
-    # Requests get their turn more often while the models are being built in the background.
-    sys.setswitchinterval(0.0005)
     create_all()
     start_background_refresh(); threading.Thread(target=warm_up, name="engine-warm-up", daemon=True).start(); Server(("0.0.0.0",int(os.environ.get("PORT","10000"))),Handler).serve_forever()
 if __name__=="__main__":main()

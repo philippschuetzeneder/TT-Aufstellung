@@ -27,7 +27,7 @@ from .analysis_service import (
     _team_result_distribution,
 )
 from .db import SessionLocal
-from .engine_service import Models, day_number, get_models
+from .engine_service import Models, get_models
 from .lineup_model import ORDERS
 from .match_model import _NODES, DAY_FORM_SD, evaluate_orders
 from .player_analysis_service import current_season

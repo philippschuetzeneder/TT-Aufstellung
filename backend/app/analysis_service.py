@@ -77,7 +77,9 @@ def clear_analysis_runtime_caches() -> None:
     _match_rounds_ago_cache.clear()
     _cohesion_lineup_cache.clear()
     from .engine_service import clear_models
+    from .query_cache import clear
     clear_models()
+    clear()
 DEFAULT_RC_RATING = 1200.0
 TREND_MIN_RC = -100.0
 TREND_MAX_RC = 100.0
@@ -2592,8 +2594,8 @@ def _explain_recommendation(
 
     bullets = []
     bullets.append(
-        f"Die Reihenfolge ist optimal, weil sie die erwarteten Einzelspiel-Duelle über alle "
-        f"historisch gewichteten gegnerischen Aufstellungen am besten verteilt."
+        "Die Reihenfolge ist optimal, weil sie die erwarteten Einzelspiel-Duelle über alle "
+        "historisch gewichteten gegnerischen Aufstellungen am besten verteilt."
     )
 
     strongest_name = names.get(strongest[0], f'Spieler {strongest[0]}')

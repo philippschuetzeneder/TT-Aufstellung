@@ -12,3 +12,7 @@ __pycache__/
 *.sql
 rc_apply_result.json
 pgdata/
+logs/
+data/
+.claude/
+.pytest_cache/

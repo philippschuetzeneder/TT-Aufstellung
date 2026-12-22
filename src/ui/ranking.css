@@ -2,8 +2,8 @@
 .ranking-heading{display:flex;justify-content:space-between;align-items:flex-start;gap:16px;margin-bottom:14px}
 .ranking-heading h2{margin-bottom:4px}
 .ranking-title-row{align-items:baseline;display:flex;flex-wrap:wrap;gap:8px 12px}
-.ranking-meta{white-space:nowrap;overflow-x:auto;max-width:100%;margin:0;-webkit-overflow-scrolling:touch;scrollbar-width:none}
-.ranking-meta::-webkit-scrollbar{display:none}
+.ranking-meta{max-width:100%;margin:0}
+
 .ranking-view-link{background:none;border:0;color:#087058;cursor:pointer;font-size:.72rem;font-weight:800;padding:0;text-decoration:underline}
 .ranking-view-link:hover{color:#065a46}
 .ranking-force-desktop .ranking-desktop{display:block}
@@ -27,7 +27,7 @@
 .ranking-mobile-team{font-size:.78rem;margin-bottom:10px;line-height:1.35}
 .ranking-mobile-stats{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin:0}
 .ranking-mobile-stats div{display:grid;gap:2px}
-.ranking-mobile-stats dt{font-size:.65rem;font-weight:800;color:#718495;text-transform:uppercase;letter-spacing:.03em}
+.ranking-mobile-stats dt{font-size:.65rem;font-weight:800;color:#526372;text-transform:uppercase;letter-spacing:.03em}
 .ranking-mobile-stats dd{margin:0;font-size:.88rem;font-weight:850;color:#102033;font-variant-numeric:tabular-nums}
 .ranking-table{width:100%;min-width:850px;border-collapse:separate;border-spacing:0;font-size:.9rem}
 .ranking-table th,.ranking-table td{padding:12px 10px;border-bottom:1px solid #e7eef4;text-align:left;white-space:nowrap}
@@ -37,14 +37,14 @@
 .table-sort{border:0;background:none;color:inherit;font:inherit;font-weight:850;cursor:pointer;padding:0;text-align:inherit}
 .table-sort:hover,.table-sort.active{color:#087058}
 .ranking-note{font-size:.78rem;margin:14px 0 0}
-.trend-up{color:#087058;font-weight:900}.trend-down{color:#b42318;font-weight:900}.trend-flat{color:#627487;font-weight:900}
+.trend-up{color:#087058;font-weight:900}.trend-down{color:#b42318;font-weight:900}.trend-flat{color:#526372;font-weight:900}
 .player-link{border:0;background:none;color:#087058;cursor:pointer;font:inherit;font-weight:850;padding:0;text-align:left}
 .player-link:hover{text-decoration:underline}
 .profile-scope-toggle{display:flex;flex-wrap:wrap;gap:8px;margin:0}
 .profile-scope-btn{background:#fff;border:1px solid #c5d5e3;border-radius:999px;color:#334155;cursor:pointer;font-size:.85rem;padding:7px 14px}
 .profile-scope-btn.active{background:#087058;border-color:#087058;color:#fff}
 .profile-scope-note{margin:8px 0 0;font-size:.82rem}
-.profile-section-label{font-size:.72rem;font-weight:800;letter-spacing:.06em;text-transform:uppercase;color:#627487;margin:0 0 10px}
+.profile-section-label{font-size:.72rem;font-weight:800;letter-spacing:.06em;text-transform:uppercase;color:#526372;margin:0 0 10px}
 .profile-section-fixed{margin-bottom:8px}
 .profile-section-scoped{background:#f8fbfd;border:1px solid #e0ebf2;border-radius:14px;margin:20px 0;padding:14px 16px 18px}
 .profile-section-scoped h3{border-top:1px solid #e7eef4;margin:18px 0 10px;padding-top:14px}
@@ -77,7 +77,7 @@
 .profile-league-season{color:#087058;flex:0 0 auto;font-size:.76rem;font-weight:800;white-space:nowrap}
 .profile-league-sep{color:#b8c5d1;flex:0 0 auto;font-size:.76rem;font-weight:800;line-height:1}
 .profile-league-name{color:#334155;flex:1 1 auto;font-size:.82rem;line-height:1.25;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.profile-rc-period{font-size:.78rem;font-weight:700;color:#627487;white-space:normal}
+.profile-rc-period{font-size:.78rem;font-weight:700;color:#526372;white-space:normal}
 .profile-compact-heading .profile-rc-period{text-transform:none;letter-spacing:0}
 .form-games-table{width:100%;border-collapse:separate;border-spacing:0;font-size:.88rem}
 .form-games-desktop{display:block}

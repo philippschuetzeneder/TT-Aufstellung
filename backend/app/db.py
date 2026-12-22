@@ -19,7 +19,9 @@ DATABASE_URL = _database_url()
 engine = create_engine(
     DATABASE_URL,
     pool_pre_ping=True,
-    pool_timeout=2,
+    pool_size=10,
+    max_overflow=15,
+    pool_timeout=10,
     connect_args={"connect_timeout": 2},
 )
 # Keep autoflush enabled so upsert lookups see rows added earlier in the same transaction.

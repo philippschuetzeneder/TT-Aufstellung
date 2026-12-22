@@ -6,7 +6,7 @@ import math, re
 from sqlalchemy import text
 from sqlalchemy.orm import selectinload
 from .db import SessionLocal, create_all
-from .models import MatchPlayer, XttvMatch
+from .models import XttvMatch
 from .opponent_prediction_service import predict_opponent_lineups
 from .xttv_db_import import get_target_seasons
 

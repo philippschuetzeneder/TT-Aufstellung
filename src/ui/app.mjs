@@ -1,5 +1,6 @@
 import { bindHeaderLeague, bindHeaderRefresh, bindHeaderAdminToken, escapeHtml, fetchAdminRequired, fetchRefreshApi, readStoredLeague, renderHeaderLeague, renderRefreshReport, storeLeague } from './header.mjs';
 import { adminRequestHeaders, applyAdminTokenFromUrl } from './admin-auth.mjs';
+import { keepFocus } from './focus.mjs';
 
 const DEFAULT_LEAGUE = '411 RK Linz Umg. / MV Mitte';
 const DEFAULT_OWN_TEAM = 'Tragwein/Kamig 3';
@@ -465,8 +466,8 @@ function setupPanelHtml(own, opp, opponents) {
   const oppHint = state.selectedOpp.length === 0 && !state.loadingPlayers
     ? '<p class="muted setup-opp-hint">Optional — ohne Auswahl nutzt die Berechnung typische Aufstellungen aus der Gegner-Historie.</p>'
     : '';
-  const phaseBlock = `<div class="phase-primary-block${oppComplete ? ' complete' : ''}"><h3>Bekannte Gegner <span class="selection-count">${state.selectedOpp.length}/4</span></h3>${oppHint}${state.loadingPlayers ? '<div class="empty">Spieler werden geladen …</div>' : players(opp, state.selectedOpp, 'opp')}${opponentDirectionHtml()}</div>`;
-  return `${loadErrorHtml()}<div class="setup-teams-block"><div class="setup-team-row">${select('Eigene Mannschaft', 'ownTeam', state.teams)}${venueSelect()}</div>${select('Gegner', 'opponentTeam', opponents)}</div><h3>Eigene Spieler <span class="selection-count">${state.selectedOwn.length}/4</span></h3>${state.loadingPlayers ? '<div class="empty">Spieler werden geladen …</div>' : players(own, state.selectedOwn, 'own')}${doublesSetupHtml()}${phaseBlock}<details class="collapsible setup-advanced"><summary><span class="collapsible-title">Erweitert (Beta)</span></summary><div class="collapsible-body"><label class="option-check"><input type="checkbox" data-field="useSpieltyp" ${state.useSpieltyp ? 'checked' : ''} ${state.loadingPlayers || state.analysisLoading ? 'disabled' : ''}><span>Spielertyp inkludieren</span></label><p class="muted option-hint">Offensiv/Noppen/Defensiv/Normal</p></div></details><button class="primary setup-analyze" data-action="analyze" ${analyzeDisabled ? 'disabled' : ''}>${analyzeLabel}</button>`;
+  const phaseBlock = `<div class="phase-primary-block${oppComplete ? ' complete' : ''}"><h2 class="setup-heading">Bekannte Gegner <span class="selection-count">${state.selectedOpp.length}/4</span></h2>${oppHint}${state.loadingPlayers ? '<div class="empty">Spieler werden geladen …</div>' : players(opp, state.selectedOpp, 'opp')}${opponentDirectionHtml()}</div>`;
+  return `${loadErrorHtml()}<div class="setup-teams-block"><div class="setup-team-row">${select('Eigene Mannschaft', 'ownTeam', state.teams)}${venueSelect()}</div>${select('Gegner', 'opponentTeam', opponents)}</div><h2 class="setup-heading">Eigene Spieler <span class="selection-count">${state.selectedOwn.length}/4</span></h2>${state.loadingPlayers ? '<div class="empty">Spieler werden geladen …</div>' : players(own, state.selectedOwn, 'own')}${doublesSetupHtml()}${phaseBlock}<details class="collapsible setup-advanced"><summary><span class="collapsible-title">Erweitert (Beta)</span></summary><div class="collapsible-body"><label class="option-check"><input type="checkbox" data-field="useSpieltyp" ${state.useSpieltyp ? 'checked' : ''} ${state.loadingPlayers || state.analysisLoading ? 'disabled' : ''}><span>Spielertyp inkludieren</span></label><p class="muted option-hint">Offensiv/Noppen/Defensiv/Normal</p></div></details><button class="primary setup-analyze" data-action="analyze" ${analyzeDisabled ? 'disabled' : ''}>${analyzeLabel}</button>`;
 }
 
 function opponentDirectionHtml() {
@@ -502,6 +503,10 @@ function resultPanelHtml(resultTitle) {
 }
 
 function render() {
+  keepFocus(app, renderPage);
+}
+
+function renderPage() {
   const own = state.ownPlayers;
   const opp = state.opponentPlayers;
   const opponents = state.teams.filter((t) => t.id !== state.ownTeam);
@@ -564,17 +569,23 @@ function ownLineup(ids, backendNames) {
   return (ids || []).map((id, i) => `<div class="optimal-player"><span>${labels[i] || i + 1}</span><strong>${escapeHtml(ownNameById(id) || backendNames?.[i] || `Spieler ${id}`)}</strong></div>`).join('');
 }
 
+function moveButtonHtml(id, index, direction) {
+  const up = direction === 'up';
+  const disabled = state.analysisLoading || (up ? index === 0 : index === state.editOwnOrder.length - 1);
+  return `<button type="button" class="edit-move" data-move-player="${escapeHtml(id)}" data-move-direction="${direction}" aria-label="${escapeHtml(ownNameById(id))} nach ${up ? 'oben' : 'unten'}" ${disabled ? 'disabled' : ''}>${up ? '↑' : '↓'}</button>`;
+}
+
 function editableLineupHtml() {
   const ids = state.editOwnOrder;
   const labels = state.opponentDirection === 'numbers' ? ['A', 'B', 'C', 'D'] : ['1', '2', '3', '4'];
-  return `<div class="optimal-players editable-lineup">${ids.map((id, i) => `<div class="optimal-player edit-player" draggable="${state.analysisLoading ? 'false' : 'true'}" data-edit-player="${escapeHtml(id)}" data-edit-index="${i}"><span>${labels[i]}</span><strong>${escapeHtml(ownNameById(id))}</strong></div>`).join('')}</div><div class="edit-hint muted">Spieler ziehen – Siegchance und Details aktualisieren sich automatisch.</div>`;
+  return `<div class="optimal-players editable-lineup">${ids.map((id, i) => `<div class="optimal-player edit-player" draggable="${state.analysisLoading ? 'false' : 'true'}" data-edit-player="${escapeHtml(id)}" data-edit-index="${i}"><span>${labels[i]}</span><strong>${escapeHtml(ownNameById(id))}</strong>${moveButtonHtml(id, i, 'up')}${moveButtonHtml(id, i, 'down')}</div>`).join('')}</div><div class="edit-hint muted">Spieler ziehen oder Pfeile antippen – Siegchance und Details aktualisieren sich automatisch.</div>`;
 }
 
 function editableDoublesHtml() {
   const doubles = state.editDoubles;
   if (!doubles?.game5 || !doubles?.game10) return '';
   const row = (game, ids) => `<div class="optimal-player edit-double" draggable="${state.analysisLoading ? 'false' : 'true'}" data-edit-double="${game}"><span>${game}</span><strong>${ids.map((id) => escapeHtml(ownNameById(id))).join(' / ')}</strong></div>`;
-  return `<div class="doubles-lineup editable-doubles">${row('5', doubles.game5)}${row('10', doubles.game10)}</div><div class="edit-hint muted">Doppel-Zeile antippen, halten und auf die andere Zeile ziehen zum Tauschen.</div>`;
+  return `<div class="doubles-lineup editable-doubles">${row('5', doubles.game5)}${row('10', doubles.game10)}</div><button type="button" class="secondary edit-swap" data-action="swap-doubles" ${state.analysisLoading ? 'disabled' : ''}>Doppel tauschen</button>`;
 }
 
 function opponentLineup(pred, { includeDoubles = true } = {}) {
@@ -726,7 +737,7 @@ function resultHtml() {
   const comparison = state.editMode && state.result?.optimal_recommendation && state.optimalResult?.recommendation ? `<div class="edit-comparison">Optimal: ${pct(state.optimalResult.recommendation.team_win_probability)} · <span class="edit-deviation">${formatRelative(Math.min(0, relativePercent(b.team_win_probability, state.optimalResult.recommendation.team_win_probability) ?? 0))} niedrigere Siegchance als optimal</span></div><button type="button" class="secondary reset-edit-button" data-action="reset-edit" ${state.analysisLoading ? 'disabled' : ''}>Zurück zur optimalen Aufstellung</button>` : '';
   const resultClass = state.editMode ? 'fixed editing' : (state.result?.optimal_recommendation ? 'fixed' : '');
   const staleClass = state.analysisLoading ? ' is-updating' : '';
-  return `${loadingOverlay}<div class="optimal-result ${resultClass}${staleClass}">${warningBanner}<div class="optimal-label">Empfohlene Eigene Aufstellung</div>${lineupHtml}${resultMetricsHtml(b)}${lineupMetricsHtml(b, state.optimalResult?.recommendation || b)}<div class="probability-breakdown"><span>Unentschieden ${pct(b.team_draw_probability)}</span><span>Niederlage ${pct(b.team_loss_probability)}</span></div>${comparison}</div>${!state.editMode ? explanationHtml(state.result.explanation) : ''}${!state.editMode ? collapsible('moreInfo', 'Mehr Info', infoSummaryHtml(summary), rcHint) : ''}${opp && !isPhaseThreeReady() ? `<div class="opponent-prediction"><div class="optimal-label">Wahrscheinlichste gegnerische Aufstellung</div><div class="muted small-text">${pct(opp.probability)} Wahrscheinlichkeit</div><div class="optimal-players">${opponentLineup(opp)}</div></div>` : ''}${alternatives}`;
+  return `${loadingOverlay}<div class="optimal-result ${resultClass}${staleClass}">${warningBanner}<div class="optimal-label">${state.editMode ? 'Angepasste Aufstellung' : 'Empfohlene Aufstellung'}</div>${lineupHtml}${resultMetricsHtml(b)}${lineupMetricsHtml(b, state.optimalResult?.recommendation || b)}<div class="probability-breakdown"><span>Unentschieden ${pct(b.team_draw_probability)}</span><span>Niederlage ${pct(b.team_loss_probability)}</span></div>${comparison}</div>${!state.editMode ? explanationHtml(state.result.explanation) : ''}${!state.editMode ? collapsible('moreInfo', 'Mehr Info', infoSummaryHtml(summary), rcHint) : ''}${opp && !isPhaseThreeReady() ? `<div class="opponent-prediction"><div class="optimal-label">Wahrscheinlichste gegnerische Aufstellung</div><div class="muted small-text">${pct(opp.probability)} Wahrscheinlichkeit</div><div class="optimal-players">${opponentLineup(opp)}</div></div>` : ''}${alternatives}`;
 }
 
 function analysisLoadingHtml(compact = false) {
@@ -803,6 +814,12 @@ function swapEditDoubles() {
 }
 
 function bindEditableLineupControls() {
+  app.querySelectorAll('[data-move-player]').forEach((el) => el.addEventListener('click', () => {
+    const from = state.editOwnOrder.map(String).indexOf(el.dataset.movePlayer);
+    const to = from + (el.dataset.moveDirection === 'up' ? -1 : 1);
+    if (from >= 0 && to >= 0 && to < state.editOwnOrder.length) reorderEditOwnOrder(from, to);
+  }));
+  app.querySelector('[data-action="swap-doubles"]')?.addEventListener('click', swapEditDoubles);
   app.querySelectorAll('[data-edit-player]').forEach((el) => {
     el.addEventListener('dragstart', (e) => {
       if (state.analysisLoading) return;

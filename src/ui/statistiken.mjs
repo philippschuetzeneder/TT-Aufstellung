@@ -1,5 +1,6 @@
 import { bindHeaderLeague, bindHeaderRefresh, bindHeaderAdminToken, escapeHtml, fetchAdminRequired, fetchRefreshApi, readStoredLeague, renderHeaderLeague, renderRefreshReport, storeLeague } from './header.mjs';
 import { adminRequestHeaders, applyAdminTokenFromUrl } from './admin-auth.mjs';
+import { keepFocus } from './focus.mjs';
 
 const app = document.querySelector('#app');
 const DESKTOP_VIEW_KEY = 'tt-statistiken-desktop-view';
@@ -132,6 +133,7 @@ const defaultDirection = (key) => (TEXT_COLUMNS.has(key) ? 'asc' : 'desc');
 
 async function loadLeague(league) {
   const id = ++requestId;
+  if (window.history.state?.playerId) window.history.replaceState(null, '');
   state.league = league;
   state.search = '';
   state.team = '';
@@ -143,12 +145,35 @@ async function loadLeague(league) {
     const data = await api(`/api/analytics/players?league=${encodeURIComponent(league)}`);
     if (id !== requestId) return;
     state.players = data.players || [];
+    state.listData = data;
     render(data);
   } catch (error) {
     if (id !== requestId) return;
     app.innerHTML = `<section class="card"><div class="empty error-box">${escapeHtml(error.message)}</div></section>`;
   }
 }
+
+let listScroll = 0;
+
+/** Own history entry, so the back button of phone and browser returns to the list. */
+function openProfile(playerId, opponentId = '') {
+  if (!state.profile) listScroll = window.scrollY;
+  window.history.pushState({ playerId, opponentId }, '');
+  loadProfile(playerId, opponentId);
+}
+
+function showList() {
+  requestId += 1;
+  state.profile = null;
+  render(state.listData);
+  window.scrollTo(0, listScroll);
+}
+
+window.addEventListener('popstate', (event) => {
+  if (!state.listData) return;
+  if (event.state?.playerId) loadProfile(event.state.playerId, event.state.opponentId);
+  else showList();
+});
 
 async function loadProfile(playerId, opponentId = '') {
   const id = ++requestId;
@@ -157,8 +182,13 @@ async function loadProfile(playerId, opponentId = '') {
   try {
     const profile = await api(`/api/analytics/player-profile?league=${encodeURIComponent(state.league)}&player_id=${encodeURIComponent(playerId)}${opponentId ? `&opponent_id=${encodeURIComponent(opponentId)}` : ''}`);
     if (id !== requestId) return;
+    const sameProfile = state.profile?.player?.id === profile.player?.id;
     state.profile = profile;
     renderProfile(state.profile);
+    if (!sameProfile) {
+      window.scrollTo(0, 0);
+      app.querySelector('h2')?.focus({ preventScroll: true });
+    }
   } catch (error) {
     if (id !== requestId) return;
     app.innerHTML = `<section class="card"><div class="empty error-box">${escapeHtml(error.message)}</div></section>`;
@@ -256,6 +286,10 @@ function playerMobileCard(player) {
 }
 
 function render(data) {
+  keepFocus(app, () => renderList(data));
+}
+
+function renderList(data) {
   const sorted = sortedPlayers();
   const rows = sorted.map((player) => `<tr>
     <th scope="row"><button type="button" class="player-link" data-player-id="${escapeHtml(player.id)}">${escapeHtml(player.name || '-')}</button></th>
@@ -319,7 +353,7 @@ function render(data) {
       render(data);
     });
   }
-  app.querySelectorAll('[data-player-id]').forEach((button) => button.addEventListener('click', () => loadProfile(button.dataset.playerId)));
+  app.querySelectorAll('[data-player-id]').forEach((button) => button.addEventListener('click', () => openProfile(button.dataset.playerId)));
 }
 
 function profileValue(value, suffix = '') {
@@ -424,8 +458,8 @@ function profileScopeToggleHtml(data) {
   if (!data.scopes) return '';
   const seasonActive = state.profileScope === 'season';
   return `<div class="profile-scope-toggle" role="group" aria-label="Statistik-Zeitraum">
-    <button type="button" class="profile-scope-btn${seasonActive ? ' active' : ''}" data-profile-scope="season">Nur diese Saison</button>
-    <button type="button" class="profile-scope-btn${!seasonActive ? ' active' : ''}" data-profile-scope="cross_season">Saisonübergreifend</button>
+    <button type="button" class="profile-scope-btn${seasonActive ? ' active' : ''}" data-profile-scope="season" aria-pressed="${seasonActive}">Nur diese Saison</button>
+    <button type="button" class="profile-scope-btn${!seasonActive ? ' active' : ''}" data-profile-scope="cross_season" aria-pressed="${!seasonActive}">Saisonübergreifend</button>
   </div>`;
 }
 
@@ -470,7 +504,7 @@ function renderProfile(data) {
     : '';
   const rcTrend = player.rc_trend ?? player.rc_trend_momentum;
   app.innerHTML = `<section class="card profile-card">
-    <div class="profile-heading"><div><button type="button" class="ranking-back" data-back>← Rangliste</button><h2>${escapeHtml(player.name || '-')}</h2><p class="muted">${escapeHtml(player.team || '-')} · ${escapeHtml(data.latest_league || state.league)}</p></div></div>
+    <div class="profile-heading"><div><button type="button" class="ranking-back" data-back>← Rangliste</button><h2 tabindex="-1">${escapeHtml(player.name || '-')}</h2><p class="muted">${escapeHtml(player.team || '-')} · ${escapeHtml(data.latest_league || state.league)}</p></div></div>
     <section class="profile-section-fixed">
       <div class="profile-stats">${statCard('Aktueller RC', profileValue(player.rc_rating == null ? null : Math.round(player.rc_rating)))}${statCard('RC-Trend', trend(rcTrend))}${statCard('Rang in der Liga', profileValue(player.rank))}</div>
       <h3 class="profile-compact-heading">RC-Verlauf${rcHistoryPeriodSuffix(data.rc_history)}</h3>
@@ -487,13 +521,14 @@ function renderProfile(data) {
     if (!next || next === state.profileScope) return;
     state.profileScope = next;
     storeProfileScopePreference(next);
-    renderProfile(data);
+    keepFocus(app, () => renderProfile(data));
   }));
   app.querySelectorAll('[data-back]').forEach((button) => button.addEventListener('click', () => {
-    if (detail) loadProfile(player.id);
-    else { state.profile = null; render({ players: state.players, latest_league: data.latest_league, count: state.players.length }); }
+    if (window.history.state?.playerId) window.history.back();
+    else if (detail) loadProfile(player.id);
+    else showList();
   }));
-  app.querySelectorAll('[data-opponent-id]').forEach((button) => button.addEventListener('click', () => loadProfile(player.id, button.dataset.opponentId)));
+  app.querySelectorAll('[data-opponent-id]').forEach((button) => button.addEventListener('click', () => openProfile(player.id, button.dataset.opponentId)));
 }
 
 async function init() {

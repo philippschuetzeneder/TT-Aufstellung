@@ -19,6 +19,7 @@ from .analysis_service import clear_analysis_runtime_caches
 from .db import SessionLocal, create_all
 from .models import PlayerRatingSnapshot, XttvPlayer
 from .rc_import import fetch_player_history, import_rc_player, import_rc_player_updates
+from .rc_identity import weekly_check as rc_identity_check
 from .rc_matching import apply_matches_all
 from .xttv_ledger_import import import_missing_reports
 
@@ -333,6 +334,17 @@ def run_data_refresh(*, restart_server: bool = False) -> dict:
                 **rc_history,
             }
 
+        if rc_ok:
+            # A side check: its failure must not spoil an otherwise complete update.
+            try:
+                summary["rc_identity"] = rc_identity_check(
+                    auto_relink=os.environ.get("RC_AUTO_RELINK", "").strip() == "1",
+                )
+                rc_mapped += len(summary["rc_identity"]["relinked"])
+            except Exception as exc:
+                logger.exception("RC identity check failed")
+                summary["rc_identity"] = {"error": f"{type(exc).__name__}: {exc}", "proposals": [], "relinked": []}
+
         lineup_scope = sorted(
             set(from_new_reports) | set(external_ids_needing_rc_after_match()),
         )
@@ -373,8 +385,7 @@ def run_data_refresh(*, restart_server: bool = False) -> dict:
         not rc_connectivity_skip
         and rc_errors == 0
         and rc_stale_left == 0
-        and rc_unmapped == 0
-    )
+    )  # a newcomer without RC profile is normal: warning only
     result = {
         "ok": schedule_complete and rc_complete,
         "data_changed": data_changed,
@@ -397,6 +408,11 @@ def run_data_refresh(*, restart_server: bool = False) -> dict:
         warnings.append(f"RC noch veraltet für {rc_stale_left} Spieler nach dem Lauf.")
     elif rc_unmapped:
         warnings.append(f"{rc_unmapped} Spieler in Aufstellungen ohne RC-Zuordnung.")
+    identity = summary.get("rc_identity") or {}
+    if identity.get("relinked"):
+        warnings.append(f"{len(identity['relinked'])} falsche RC-Zuordnungen korrigiert.")
+    elif identity.get("proposals"):
+        warnings.append(f"{len(identity['proposals'])} RC-Zuordnungen sind vermutlich falsch (siehe rc_identity).")
     if warnings:
         result["warning"] = " ".join(warnings)
         if not result["ok"]:

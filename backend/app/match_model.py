@@ -11,7 +11,6 @@ a shared normal shift with DAY_FORM_SD, fitted on real results, covers that.
 
 from __future__ import annotations
 
-import math
 
 from .lineup_model import ORDERS
 from .strength_engine import sigmoid
@@ -27,16 +26,18 @@ _NODES = (
 )
 
 
-def _wins(probabilities):
-    dist = [1.0]
-    for p in probabilities:
-        q = 1.0 - p
-        nxt = [dist[0] * q]
-        for k in range(1, len(dist)):
-            nxt.append(dist[k] * q + dist[k - 1] * p)
-        nxt.append(dist[-1] * p)
-        dist = nxt
-    return dist
+def _three_games(p, q, r):
+    """Distribution of wins (0-3) in three games."""
+    a, b, c = 1.0 - p, 1.0 - q, 1.0 - r
+    return (a * b * c, p * b * c + a * q * c + a * b * r, p * q * c + p * b * r + a * q * r, p * q * r)
+
+
+def _join(x, y):
+    out = [0.0] * (len(x) + len(y) - 1)
+    for i, a in enumerate(x):
+        for k, b in enumerate(y):
+            out[i + k] += a * b
+    return out
 
 
 def _with_doubles(dist, d1, d2):
@@ -54,16 +55,21 @@ def skip_outcomes(singles_logits, doubles_logits):
     tables = []
     for node, weight in _NODES:
         shift = DAY_FORM_SD * node
-        tables.append((
-            weight,
-            [[sigmoid(z + shift) for z in row] for row in singles_logits],
-            [(sigmoid(a + shift), sigmoid(b + shift)) for a, b in doubles_logits],
-        ))
+        # Wins of each own player for every opponent skipped, then of players 1+2 and 3+4.
+        single = []
+        for row in singles_logits:
+            p = [sigmoid(z + shift) for z in row]
+            single.append([_three_games(*(p[j] for j in range(4) if j != skipped)) for skipped in range(4)])
+        pairs = [
+            {(a, b): _join(single[i][a], single[i + 1][b]) for a in range(4) for b in range(4) if a != b}
+            for i in (0, 2)
+        ]
+        tables.append((weight, pairs, [(sigmoid(a + shift), sigmoid(b + shift)) for a, b in doubles_logits]))
     result = {}
     for skip in ORDERS:
         totals = [[0.0, 0.0] for _ in doubles_logits]
-        for weight, singles, doubles in tables:
-            dist = _wins([singles[i][j] for i in range(4) for j in range(4) if j != skip[i]])
+        for weight, pairs, doubles in tables:
+            dist = _join(pairs[0][skip[0], skip[1]], pairs[1][skip[2], skip[3]])
             for total, (d1, d2) in zip(totals, doubles):
                 win, draw = _with_doubles(dist, d1, d2)
                 total[0] += weight * win

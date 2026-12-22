@@ -3,7 +3,6 @@ import re
 import unicodedata
 from urllib.request import Request, urlopen
 from bs4 import BeautifulSoup
-from sqlalchemy import func
 from .db import SessionLocal, create_all
 from .models import PlayerRatingSnapshot, RawSourceDocument, XttvPlayer
 

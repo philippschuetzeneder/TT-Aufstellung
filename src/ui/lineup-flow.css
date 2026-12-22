@@ -24,11 +24,11 @@
   background: #f0fbf7;
 }
 
-.phase-primary-block h3 {
+.phase-primary-block .setup-heading {
   margin: 0 0 6px;
 }
 
-.phase-primary-block.complete h3 {
+.phase-primary-block.complete .setup-heading {
   color: #087058;
 }
 
@@ -130,7 +130,7 @@
   min-width: 0;
 }
 
-.setup-card h3 {
+.setup-card .setup-heading {
   margin: 10px 0 6px;
   font-size: 0.95rem;
 }

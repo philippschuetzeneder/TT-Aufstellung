@@ -65,7 +65,7 @@ def test_finds_matches_inside_league_block(xttv):
 
 def test_league_walk_stops_after_two_empty_rounds(xttv):
     run(known("A", 100) + known("B", 1000))
-    assert [m for m in xttv.asked if m < 1000] == list(range(101, 111))
+    assert [m for m in xttv.asked if 100 < m < 990] == list(range(101, 111))
 
 
 def test_postponed_match_does_not_end_walk(xttv):
@@ -84,7 +84,7 @@ def test_missing_report_is_asked_for_again(xttv):
 
 
 def test_backoff_never_becomes_permanent():
-    row = LedgerRow(led.OPEN, attempts=led.FREQUENT_ATTEMPTS, last_checked_at=NOW)
+    row = LedgerRow(led.OPEN, "ValueError: other game system", attempts=led.FREQUENT_ATTEMPTS, last_checked_at=NOW)
     assert led.is_due(row, NOW + timedelta(days=7)) is False
     assert led.is_due(row, NOW + timedelta(days=28)) is True
 
@@ -215,3 +215,51 @@ def test_dry_run_writes_nothing(xttv, database):
     with database() as session:
         assert session.query(XttvMatch).count() == 0
         assert session.query(XttvMeidLedger).count() == 0
+
+
+def test_missing_reports_are_asked_for_every_week_through_the_winter_break():
+    for reason in ("not_yet", "404"):
+        row = LedgerRow(led.OPEN, reason, attempts=30, last_checked_at=NOW)
+        assert led.is_due(row, NOW + timedelta(days=7)) is True
+
+
+class _World(led.LedgerImport):
+    """Answers from a dict meid -> (league, played)."""
+
+    world: dict = {}
+
+    def check(self, meid, league):
+        self.checked += 1
+        found = self.world.get(meid)
+        if found and found[1] <= self.now.date():
+            self.loaded.add(meid)
+            self.matches.append(led.KnownMatch(meid, *found))
+            self.ledger[meid] = LedgerRow(led.IMPORTED, None, 1, self.now)
+            return True
+        self.ledger[meid] = LedgerRow(led.OPEN, "not_yet", 1, self.now)
+        return False
+
+
+def test_new_season_is_found_without_any_known_match(monkeypatch):
+    start = datetime(2027, 10, 11, 4)
+    world = {
+        base + i: (f"Liga {base}", (start - timedelta(days=4 if i < 5 else -3)).date())
+        for base in (15001, 15091, 17503) for i in range(45)
+    }
+    monkeypatch.setattr(_World, "world", world)
+    run = _World([], {}, season="2027/2028", previous_season_end=1000, delay=0, now=start)
+    result = run.run()
+    assert result["leagues_total"] == 3
+    assert {m.meid for m in run.matches} == {base + i for base in (15001, 15091, 17503) for i in range(5)}
+    later = _World(run.matches, run.ledger, season="2027/2028", previous_season_end=1000, delay=0, now=start + timedelta(days=7))
+    later.run()
+    assert len(later.matches) == 3 * 45
+
+
+def test_late_first_match_of_a_league_is_not_lost(monkeypatch):
+    now = datetime(2026, 11, 2, 4)
+    played = (now - timedelta(days=5)).date()
+    monkeypatch.setattr(_World, "world", {100: ("Liga", played), 101: ("Liga", played)})
+    run = _World([led.KnownMatch(101, "Liga", played)], {}, season="2026/2027", delay=0, now=now)
+    run.run()
+    assert 100 in run.loaded

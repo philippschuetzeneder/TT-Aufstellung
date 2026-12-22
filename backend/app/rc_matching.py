@@ -3,8 +3,6 @@ from __future__ import annotations
 import re
 import unicodedata
 from datetime import date
-from urllib.parse import urlencode
-from urllib.request import Request, urlopen
 
 from bs4 import BeautifulSoup
 
@@ -14,7 +12,7 @@ from .db import SessionLocal, create_all
 from .models import XttvPlayer
 from .rc_fallback import fallback_candidates
 from .rc_index import ensure_indexed_candidates, import_index as rc_index_import
-from .rc_index import local_candidates, to_rc_search_name
+from .rc_index import to_rc_search_name
 from .rc_manual_overrides import RC_PLAYER_OVERRIDES
 
 RC_BASE = "https://www.ratingscentral.com"
@@ -186,6 +184,31 @@ def search_rc(name: str, limit: int = 20) -> list[dict]:
     return sorted(candidates, key=lambda c: (-c["score"], c["rc_player_id"]))[:limit]
 
 
+def search_fresh(name: str) -> list[dict]:
+    """Namesakes straight from Ratings Central; the cached list may be months old."""
+    from .rc_index import _store_search_result, fetch_search
+
+    found = {int(c["rc_player_id"]): c for c in ensure_indexed_candidates(name, allow_network=True, limit=100)}
+    html, url = fetch_search(name)
+    found.update({int(c["rc_player_id"]): c for c in _store_search_result(to_rc_search_name(name), html, url)})
+    return list(found.values())
+
+
+def _identify_by_weeks(external_id: str, name: str) -> tuple[str, dict | None, str]:
+    """Decide between namesakes by the weeks played instead of guessing by name and activity."""
+    from .rc_identity import identify
+
+    exact = {int(c["rc_player_id"]): c for c in search_fresh(name) if score_name(name, c.get("name", "")) >= 95}
+    if not exact:
+        return "not_found", None, "no exact-name RC candidate"
+    best, fits = identify(external_id, list(exact))
+    if best is not None:
+        return "matched", exact[best.rc_player_id], f"exact name + rated in {best.hits} of {best.played} match weeks"
+    if not fits and len(exact) == 1:
+        return "matched", next(iter(exact.values())), "exact name + unique candidate"
+    return "ambiguous", None, "no namesake is rated in the weeks this player played"
+
+
 def _manual_override_candidate(external_id: str, name: str) -> dict | None:
     rc_id = RC_PLAYER_OVERRIDES.get(str(external_id))
     if rc_id is None:
@@ -294,6 +317,9 @@ def apply_matches(limit: int = 500, offset: int = 0, import_history: bool = True
     for external_id, name, club in targets:
         try:
             resolved = _resolve_player(external_id, name, club, allow_network_fallback=False, allow_live_fetch=True)
+            if resolved["status"] in {"matched", "ambiguous"} and resolved.get("match_reason") != "manual override":
+                status, candidate, reason = _identify_by_weeks(external_id, name)
+                resolved.update(status=status, candidate=candidate, match_reason=reason)
             status = resolved["status"]
             if status == "ambiguous":
                 ambiguous += 1

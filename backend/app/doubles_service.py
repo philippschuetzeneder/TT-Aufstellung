@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import re
-import urllib.request
 from collections import defaultdict
 from datetime import date, timedelta
 from itertools import combinations

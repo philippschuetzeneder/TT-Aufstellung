@@ -1,3 +1,7 @@
+www.tt-aufstellung.at {
+    redir https://tt-aufstellung.at{uri} permanent
+}
+
 tt-aufstellung.at {
     encode gzip
     reverse_proxy app:10000

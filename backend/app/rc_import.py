@@ -19,6 +19,7 @@ RC_BASE = "https://www.ratingscentral.com"
 USER_AGENT = "TT-Aufstellung/0.1 (+public RatingsCentral history import)"
 _RATING_RE = re.compile(r"^\s*(\d+(?:\.\d+)?)\s*(?:\u00b1|\+/-|\+-)\s*(\d+(?:\.\d+)?)\s*$")
 _DATE_RE = re.compile(r"^(\d{4})-(\d{2})-(\d{2})$")
+LATE_EVENTS = timedelta(days=42)
 
 
 def fetch_player_history(rc_player_id: int) -> tuple[str, str]:
@@ -86,6 +87,26 @@ def _persist_parsed_history(
         snapshot.imported_at = datetime.utcnow()
         saved += 1
     return saved
+
+
+def _remove_foreign_events(session, player: XttvPlayer, parsed: dict) -> int:
+    """Drop stored events the profile does not contain (left over from a wrong link)."""
+    days = {observation["observed_at"][:10] for observation in parsed["history"]}
+    if not days:
+        return 0
+    removed = 0
+    rows = session.query(PlayerRatingSnapshot).filter(
+        PlayerRatingSnapshot.player_id == player.id,
+        PlayerRatingSnapshot.source == "ratingscentral",
+        PlayerRatingSnapshot.observed_at >= datetime.fromisoformat(min(days)),
+    ).all()
+    for row in rows:
+        # The value read on the day of an import is ours and has no event of its own.
+        read_that_day = row.imported_at is not None and row.imported_at.date() == row.observed_at.date()
+        if not read_that_day and row.observed_at.date().isoformat() not in days:
+            session.delete(row)
+            removed += 1
+    return removed
 
 
 def rehydrate_rc_player_history(
@@ -237,6 +258,7 @@ def import_rc_player(rc_player_id: int, *, xttv_player_id: str | None = None, xt
         player.rc_player_id = rc_player_id
         if xttv_name: player.name = xttv_name
         if xttv_club: player.club = xttv_club
+        _remove_foreign_events(session, player, parsed)
         saved = _persist_parsed_history(session, player, raw, parsed)
     return {"ok": True, "rc_player_id": rc_player_id, "name": parsed["name"], "xttv_player_id": player.external_player_id, "current": parsed["current"], "historical_observations": len(parsed["history"]), "snapshots_upserted": saved}
 
@@ -287,6 +309,7 @@ def import_rc_player_updates(
             player.name = xttv_name
         if xttv_club:
             player.club = xttv_club
+        _remove_foreign_events(session, player, parsed)
         max_observed = session.query(func.max(PlayerRatingSnapshot.observed_at)).filter(
             PlayerRatingSnapshot.player_id == player.id,
             PlayerRatingSnapshot.source == "ratingscentral",
@@ -295,7 +318,10 @@ def import_rc_player_updates(
             saved = _persist_parsed_history(session, player, raw, parsed)
             mode = "full"
         else:
-            saved = _persist_parsed_history(session, player, raw, parsed, only_after=max_observed)
+            # Go back a few weeks: events are sometimes entered or corrected later.
+            saved = _persist_parsed_history(
+                session, player, raw, parsed, only_after=max_observed - LATE_EVENTS,
+            )
             mode = "incremental"
     return {
         "ok": True,

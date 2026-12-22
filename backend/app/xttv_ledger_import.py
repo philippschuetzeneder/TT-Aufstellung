@@ -8,6 +8,10 @@ Every MEID without a report stays *open* in ``xttv_meid_ledger`` and is asked fo
 so postponed matches and late entries are picked up. Nothing is ever skipped for good
 merely because the report was missing once.
 
+A new season starts without any known MEID. In autumn the run therefore also samples the
+range after the previous season: rounds are numbered consecutively, so every fourth MEID is
+enough to hit each league that has played.
+
 If XTTV answers with its bot check, the run stops and reports it. It is not worked around.
 """
 
@@ -29,7 +33,16 @@ REQUEST_DELAY = 0.3
 # Consecutive missing reports after which a league (two full rounds) / the open end is done.
 LEAGUE_MISS_STREAK = 10
 TAIL_MISS_STREAK = 25
-# A missing report is asked for weekly, then monthly (byes and withdrawn teams never get one).
+# MEIDs before the first known match of a league: its very first match may be late.
+LEAD_IN = 5
+# Search for leagues of a new season.
+DISCOVERY_STRIDE = 4
+DISCOVERY_MAX_RANGE = 40000   # seasons were 13,000 to 16,000 MEIDs apart so far
+DISCOVERY_TAIL = 3500         # largest gap inside a season so far: 2,400
+# "No report yet" is asked for every week, however often: before a winter break the next
+# rounds are asked for many times in vain. Only pages we cannot use (other game systems,
+# broken reports) slow down to monthly.
+NOT_YET_REASONS = frozenset({"not_yet", "404"})
 FREQUENT_ATTEMPTS = 6
 SLOW_RECHECK = timedelta(days=27)
 # Give up on the run when XTTV keeps failing instead of hammering it.
@@ -103,7 +116,9 @@ def is_due(row: LedgerRow | None, now: datetime) -> bool:
         return True
     if row.status != OPEN:
         return False
-    return row.attempts < FREQUENT_ATTEMPTS or now - row.last_checked_at >= SLOW_RECHECK
+    if row.reason in NOT_YET_REASONS or row.attempts < FREQUENT_ATTEMPTS:
+        return True
+    return now - row.last_checked_at >= SLOW_RECHECK
 
 
 def staleness_problem(newest: date | None, today: date) -> str | None:
@@ -157,6 +172,13 @@ def load_known_matches(season: str) -> list[KnownMatch]:
     ]
 
 
+def last_meid_before(season: str) -> int | None:
+    """Highest MEID of all earlier seasons."""
+    with SessionLocal() as session:
+        ids = session.query(XttvMatch.external_id).filter(XttvMatch.season < season).all()
+    return max((int(ext) for (ext,) in ids if str(ext).isdigit()), default=None)
+
+
 def load_ledger() -> dict[int, LedgerRow]:
     with SessionLocal() as session:
         rows = session.query(XttvMeidLedger).all()
@@ -193,6 +215,7 @@ class LedgerImport:
         season: str,
         dry_run: bool = False,
         tail_floor: int | None = None,
+        previous_season_end: int | None = None,
         delay: float = REQUEST_DELAY,
         now: datetime | None = None,
     ) -> None:
@@ -202,6 +225,7 @@ class LedgerImport:
         self.season = season
         self.dry_run = dry_run
         self.tail_floor = tail_floor or 0
+        self.previous_season_end = previous_season_end
         self.delay = delay
         self.now = now or datetime.utcnow()
         self.found: list[dict] = []
@@ -304,13 +328,39 @@ class LedgerImport:
                 return
             meid += 1
 
+    def discover(self) -> None:
+        """Find leagues without a known match; the block walk then loads the rest of them."""
+        if not self.previous_season_end:
+            return
+        known = [m.meid for m in self.matches]
+        newest = max(known, default=None)
+        if not known:
+            meid = self.previous_season_end + 1
+        else:  # in winter only new groups at the end are possible
+            meid = min(known) if self.now.month >= 10 else newest + 1
+        while meid <= (self.previous_season_end + DISCOVERY_MAX_RANGE if newest is None else newest + DISCOVERY_TAIL):
+            before = len(self.matches)
+            self._exists(meid, None)
+            if len(self.matches) > before:
+                newest = max(newest or 0, meid)
+            meid += DISCOVERY_STRIDE
+
+    def _new_leagues_possible(self) -> bool:
+        """October and November; second-half groups are created in January and February."""
+        return not self.matches or self.now.month in {1, 2, 10, 11}
+
     def run(self) -> dict:
-        blocks = build_blocks(self.matches)
+        blocks: list[Block] = []
         done = 0
         try:
+            if self._new_leagues_possible():
+                self.discover()
+            blocks = build_blocks(self.matches)
             for block in blocks:
                 before = len(self.found)
                 self.walk_block(block)
+                for meid in range(block.start - 1, block.start - 1 - LEAD_IN, -1):
+                    self._exists(meid, None)
                 done += 1
                 print(
                     f"[xttv] {done}/{len(blocks)} {block.league[:50]}: "
@@ -318,7 +368,7 @@ class LedgerImport:
                     file=sys.stderr, flush=True,
                 )
         except _Abort:
-            pass
+            blocks = blocks or build_blocks(self.matches)
         return self.result(leagues_checked=done, leagues_total=len(blocks))
 
     def result(self, *, leagues_checked: int, leagues_total: int) -> dict:
@@ -370,6 +420,7 @@ def import_missing_reports(*, dry_run: bool = False) -> dict:
         dry_run=dry_run,
         # The old forward scan ticked MEIDs up to here off for good; look at them again.
         tail_floor=dbi._read_scan_frontier(),
+        previous_season_end=last_meid_before(season),
     ).run()
 
 

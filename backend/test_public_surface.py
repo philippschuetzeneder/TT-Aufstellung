@@ -26,7 +26,7 @@ def test_ui_files_are_served(path):
 @pytest.mark.parametrize("path", [
     "/backend/app/web.py", "/scripts/post_refresh_smoke.py", "/backend/requirements.txt", "/.env",
     "/src/ui/../../backend/app/web.py", "/src/ui/%2e%2e/%2e%2e/backend/app/web.py", "/scripts/build.mjs",
-    "/src/ui", "/nope.html", "/%00",
+    "/src/ui", "/nope.html", "/%00", "/xttv-auto-import.html", "/spieltyp-eingabe.html",
 ])
 def test_everything_else_is_hidden(path):
     assert static_file(path) is None
@@ -56,8 +56,8 @@ def test_head_answers_without_body(port):
 
 
 def test_heavy_reads_need_token(port):
-    for path in ("matchup-matrix", "matchups", "lineups"):
-        assert _status(port, f"/api/analytics/{path}")[0] == 401
+    for path in ("analytics/matchup-matrix", "analytics/matchups", "analytics/lineups", "db/match", "spieltyp"):
+        assert _status(port, f"/api/{path}")[0] == 401
     assert _status(port, "/api/analytics/players")[0] == 400
 
 
@@ -95,3 +95,20 @@ def test_short_name_uses_surname():
 def test_subject_mentions_rc_updates():
     result = {"ok": True, "summary": {"xttv": {"imported": 0}, "rc": {"imported": 2372}}}
     assert "keine neuen Spielberichte, 2372 RC-Werte aktualisiert" in _subject(result, when=datetime(2026, 12, 21))
+
+
+def test_operator_pages_open_with_the_token_only(port):
+    assert _status(port, "/spieltyp-eingabe.html")[0] == 404
+    assert _status(port, "/spieltyp-eingabe.html?admin_token=wrong")[0] == 404
+    assert _status(port, "/spieltyp-eingabe.html?admin_token=test-admin-token")[0] == 200
+
+
+def test_security_headers_on_every_answer(port):
+    for path in ("/", "/health", "/nope"):
+        try:
+            headers = urllib.request.urlopen(f"http://127.0.0.1:{port}{path}", timeout=10).headers
+        except urllib.error.HTTPError as exc:
+            headers = exc.headers
+        assert headers["X-Content-Type-Options"] == "nosniff"
+        assert headers["X-Frame-Options"] == "DENY"
+    assert "default-src 'self'" in urllib.request.urlopen(f"http://127.0.0.1:{port}/", timeout=10).headers["Content-Security-Policy"]

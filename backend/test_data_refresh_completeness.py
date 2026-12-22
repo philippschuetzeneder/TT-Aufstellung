@@ -23,6 +23,7 @@ def refresh(monkeypatch):
     monkeypatch.setattr(
         svc, "_import_rc_for_players", lambda ids: {"imported": 0, "errors": 0, "targets": 0},
     )
+    monkeypatch.setattr(svc, "rc_identity_check", lambda **k: {"proposals": [], "relinked": []})
     monkeypatch.setattr(svc, "clear_analysis_runtime_caches", lambda: None)
     monkeypatch.setattr(svc, "refresh_analysis_cache", lambda: {"ok": True})
 
@@ -62,3 +63,17 @@ def test_not_ok_when_rc_stale_remains(refresh):
     assert result["schedule_complete"] is True
     assert result["rc_complete"] is False
     assert result["ok"] is False
+
+
+def test_wrong_rc_links_are_reported_but_do_not_fail_the_run(refresh):
+    refresh.monkeypatch.setattr(refresh.svc, "rc_identity_check", lambda **k: {"proposals": [{"name": "X"}], "relinked": []})
+    result = refresh()
+    assert result["ok"] is True
+    assert "RC-Zuordnungen" in result["warning"]
+
+
+def test_broken_identity_check_does_not_fail_the_run(refresh):
+    def boom(**_):
+        raise RuntimeError("RC down")
+    refresh.monkeypatch.setattr(refresh.svc, "rc_identity_check", boom)
+    assert refresh()["ok"] is True
