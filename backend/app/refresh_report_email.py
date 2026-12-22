@@ -62,7 +62,10 @@ def _subject(result: dict[str, Any], *, when: datetime | None = None) -> str:
     imported = int(xttv.get("imported") or 0)
     date_str = when.strftime("%d.%m.%Y")
     if label == "OK":
-        detail = f"{imported} Spielberichte" if imported else "keine neuen Daten"
+        rc_updated = int((summary.get("rc") or {}).get("imported") or 0)
+        detail = f"{imported} neue Spielberichte" if imported else "keine neuen Spielberichte"
+        if rc_updated:
+            detail += f", {rc_updated} RC-Werte aktualisiert"
         return f"[TT-Aufstellung] Daten-Update OK ({date_str}) — {detail}"
     err = result.get("error") or "Fehler im Lauf"
     return f"[TT-Aufstellung] Daten-Update FEHLER ({date_str}) — {err}"

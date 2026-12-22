@@ -27,7 +27,22 @@ from .spieltyp_service import bulk_import_text, list_spieltyp
 from .api_auth import admin_required, extract_admin_token, path_requires_admin, token_is_valid
 ROOT=Path(__file__).resolve().parents[2]
 RUNTIME_VERSION = "orientation-v9-incremental-frontier"
-SOURCE_COMMIT = "7a59946ecd9a531cf0f7aa81154b93dce0a5fda0"
+SOURCE_COMMIT = os.environ.get("SOURCE_COMMIT", "").strip() or "unknown"
+STATIC_TYPES = {".html": "text/html", ".css": "text/css", ".mjs": "text/javascript", ".js": "text/javascript"}
+
+
+def static_file(url_path: str) -> Path | None:
+    """Only top-level HTML pages and src/ui are public; never backend code or scripts."""
+    rel = "index.html" if url_path in ("", "/") else unquote(url_path).lstrip("/")
+    try:
+        target = (ROOT / rel).resolve()
+        if target.suffix not in STATIC_TYPES or not target.is_file():
+            return None
+    except (OSError, ValueError):
+        return None
+    if target.parent == ROOT and target.suffix == ".html":
+        return target
+    return target if target.is_relative_to(ROOT / "src" / "ui") else None
 
 def http_fetch(url,timeout=20):
     req=urllib.request.Request(url,headers={"User-Agent":"Mozilla/5.0 (compatible; TT-Aufstellung/0.1)","Accept":"text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8","Accept-Language":"de-AT,de;q=0.9,en;q=0.5","Referer":"https://oettv.xttv.at/ed/index.php"})
@@ -83,7 +98,15 @@ def rc_snapshot_check(player_id:int):
 
 class Handler(BaseHTTPRequestHandler):
     def send_json(self,payload,status=200):
-        data=json.dumps(payload,ensure_ascii=False,default=str).encode("utf-8"); self.send_response(status); self.send_header("Content-Type","application/json; charset=utf-8"); self.send_header("Cache-Control","no-store, no-cache, must-revalidate, max-age=0"); self.send_header("Pragma","no-cache"); self.send_header("Content-Length",str(len(data))); self.end_headers(); self.wfile.write(data)
+        data=json.dumps(payload,ensure_ascii=False,default=str).encode("utf-8"); self.send_response(status); self.send_header("Content-Type","application/json; charset=utf-8"); self.send_header("Cache-Control","no-store, no-cache, must-revalidate, max-age=0"); self.send_header("Pragma","no-cache"); self.send_header("Content-Length",str(len(data))); self.end_headers(); self._write_body(data)
+    def _write_body(self, data: bytes) -> None:
+        if self.command != "HEAD":
+            self.wfile.write(data)
+    def do_HEAD(self):
+        """Uptime monitors and link checkers ask with HEAD: same answer, no body."""
+        if urlparse(self.path).path.startswith("/api/"):
+            return self.send_json({"ok": False, "error": "HEAD not supported for API"}, 405)
+        return self.do_GET()
     def _api_not_found(self):
         return self.send_json({"ok": False, "error": "API endpoint not found"}, 404)
     def _reject_unless_admin(self, path: str) -> bool:
@@ -139,6 +162,8 @@ class Handler(BaseHTTPRequestHandler):
             if parsed.path=="/api/db/match": return self.send_json(get_match(meid))
             if parsed.path=="/api/analytics/players":
                 league = query.get("league", [None])[0]
+                if not league and admin_required() and not token_is_valid(extract_admin_token(self.headers)):
+                    return self.send_json({"ok": False, "error": "league ist erforderlich"}, 400)
                 return self.send_json(league_player_stats(league) if league else player_stats())
             if parsed.path=="/api/analytics/player-profile":
                 league = query.get("league", [None])[0]
@@ -272,12 +297,13 @@ class Handler(BaseHTTPRequestHandler):
                 raw_rc_id=query.get("player_id",[""])[0].strip()
                 if not raw_rc_id or not raw_rc_id.isdigit():return self.send_json({"ok":False,"error":"player_id must be a numeric RatingsCentral player ID"},400)
                 return self.send_json(import_rc_player(int(raw_rc_id),xttv_player_id=query.get("xttv_player_id",[None])[0],xttv_external_player_id=query.get("xttv_external_player_id",[None])[0],xttv_name=query.get("xttv_name",[None])[0],xttv_club=query.get("xttv_club",[None])[0]))
+        except ValueError as exc:return self.send_json({"ok":False,"error":str(exc)},400)
         except Exception as exc:return self.send_json({"ok":False,"error":f"{type(exc).__name__}: {exc}"},500)
         if parsed.path.startswith("/api/"):
             return self._api_not_found()
-        rel="index.html" if parsed.path in ("","/") else parsed.path.lstrip("/"); target=(ROOT/rel).resolve()
-        if not str(target).startswith(str(ROOT.resolve())) or not target.is_file():return self.send_error(404)
-        content=target.read_bytes(); types={".html":"text/html",".css":"text/css",".mjs":"text/javascript",".js":"text/javascript"}; self.send_response(200); self.send_header("Content-Type",types.get(target.suffix,"application/octet-stream")+"; charset=utf-8"); self.send_header("Cache-Control","no-store, no-cache, must-revalidate, max-age=0"); self.send_header("Pragma","no-cache"); self.send_header("Content-Length",str(len(content))); self.end_headers(); self.wfile.write(content)
+        target=static_file(parsed.path)
+        if target is None:return self.send_error(404)
+        content=target.read_bytes(); self.send_response(200); self.send_header("Content-Type",STATIC_TYPES[target.suffix]+"; charset=utf-8"); self.send_header("Cache-Control","no-store, no-cache, must-revalidate, max-age=0"); self.send_header("Pragma","no-cache"); self.send_header("Content-Length",str(len(content))); self.end_headers(); self._write_body(content)
 
 def main():
     create_all()

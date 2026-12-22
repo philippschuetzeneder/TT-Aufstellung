@@ -1,6 +1,6 @@
 # Lokale Entwicklung (Cursor)
 
-Diese Anleitung bringt Backend, PostgreSQL und die Web-GUI lokal zum Laufen — ohne die Render-Produktionsdatenbank zu verändern.
+Diese Anleitung bringt Backend, PostgreSQL und die Web-GUI lokal zum Laufen — ohne die Produktionsdatenbank zu verändern.
 
 ## Voraussetzungen
 
@@ -17,22 +17,13 @@ cd C:\Projects\tt-aufstellung\TT-Aufstellung
 
 Das Skript erstellt `.venv`, installiert Python-Dependencies und startet Postgres via Docker Compose.
 
-## Render-Daten lokal klonen (read-only)
-
-1. Render Dashboard â†’ PostgreSQL â†’ **External Database URL** kopieren
-2. In `.env` eintragen (nicht committen):
-
-```env
-RENDER_DATABASE_URL=postgres://...
-```
-
-3. Klon ausfÃ¼hren:
+## Produktionsdaten lokal klonen (read-only)
 
 ```powershell
-.\scripts\clone-render-db.ps1
+.\scripts\clone-prod-db.ps1
 ```
 
-`pg_dump` liest nur von Render. Schreiboperationen betreffen nur die lokale Docker-DB.
+`pg_dump` liest nur vom Server (SSH-Zugang nötig). Schreiboperationen betreffen nur die lokale DB.
 
 ## App starten
 
@@ -48,17 +39,17 @@ Health-Checks:
 - [http://localhost:10000/api/db/health](http://localhost:10000/api/db/health)
 - [http://localhost:10000/api/teams](http://localhost:10000/api/teams)
 
-## Daten prÃ¼fen
+## Daten prüfen
 
 ```powershell
 .\scripts\verify-local-db.ps1
 ```
 
-Weitere Validierung Ã¼ber die API (Server muss laufen):
+Weitere Validierung über die API (Server muss laufen):
 
-- `/api/db/validate` â€” XTTV-Import-Konsistenz
-- `/api/analytics/validate` â€” Analytics-/Lineup-Konsistenz
-- `/api/xttv/player-master-status` â€” Spielerstamm-Abdeckung
+- `/api/db/validate` — XTTV-Import-Konsistenz
+- `/api/analytics/validate` — Analytics-/Lineup-Konsistenz
+- `/api/xttv/player-master-status` — Spielerstamm-Abdeckung
 
 ## Umgebungsvariablen
 
@@ -66,16 +57,6 @@ Weitere Validierung Ã¼ber die API (Server muss laufen):
 |---|---|---|
 | `DATABASE_URL` | `postgresql+psycopg://tt:tt_dev@localhost:5432/tt_aufstellung` | Lokale DB |
 | `PORT` | `10000` | Web-Server-Port |
-| `RENDER_DATABASE_URL` | â€” | Nur fÃ¼r `clone-render-db.ps1` |
-
-## Render vs. lokal
-
-| | Render | Lokal |
-|---|---|---|
-| Start | `PYTHONPATH=backend python -m app.web` | `.\scripts\start-dev.ps1` |
-| DB | Render PostgreSQL (`DATABASE_URL` im Dashboard) | Native Postgres oder Docker (`docker-compose.yml`) |
-| Schema | `create_all()` beim Start | identisch |
-
 
 ## Native PostgreSQL (winget) statt Docker
 
@@ -100,8 +81,8 @@ App-User: Rolle `tt`, Passwort `tt_dev`, Datenbank `tt_aufstellung`. In `.env` a
 
 ## Typische Probleme
 
-**Docker nicht installiert** â€” Docker Desktop installieren oder PostgreSQL 16+ lokal einrichten mit DB `tt_aufstellung`, User `tt`, Passwort `tt_dev`.
+**Docker nicht installiert** — Docker Desktop installieren oder PostgreSQL 16+ lokal einrichten mit DB `tt_aufstellung`, User `tt`, Passwort `tt_dev`.
 
-**GUI zeigt â€žFehlerâ€œ / leere Teams** â€” Datenbank leer oder nicht erreichbar. `verify-local-db.ps1` ausfÃ¼hren oder Render-Daten klonen.
+**GUI zeigt „Fehler“ / leere Teams** — Datenbank leer oder nicht erreichbar. `verify-local-db.ps1` ausführen oder Produktionsdaten klonen (`clone-prod-db.ps1`).
 
-**Python nicht gefunden** â€” nach Installation Terminal neu Ã¶ffnen oder venv-Pfad nutzen: `.venv\Scripts\python.exe`.
+**Python nicht gefunden** — nach Installation Terminal neu öffnen oder venv-Pfad nutzen: `.venv\Scripts\python.exe`.

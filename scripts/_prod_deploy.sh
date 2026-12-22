@@ -9,7 +9,7 @@ find scripts -maxdepth 1 -name '*.sh' -exec sed -i 's/\r$//' {} +
 chmod +x scripts/weekly-data-refresh-prod.sh scripts/restart-prod.sh 2>/dev/null || true
 chmod +x scripts/_prod_rc_direct_catchup.sh scripts/_prod_endcheck.sh 2>/dev/null || true
 echo "=== docker build & up ==="
-docker compose -f docker-compose.prod.yml up -d --build
+SOURCE_COMMIT="$(git rev-parse --short HEAD)" docker compose -f docker-compose.prod.yml up -d --build
 echo "=== status ==="
 docker compose -f docker-compose.prod.yml ps
 echo "=== smoke: rc_import ==="

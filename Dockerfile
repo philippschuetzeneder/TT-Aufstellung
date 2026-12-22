@@ -10,6 +10,8 @@ COPY src src
 COPY scripts scripts
 COPY *.html ./
 
+ARG SOURCE_COMMIT=unknown
+ENV SOURCE_COMMIT=$SOURCE_COMMIT
 ENV PYTHONPATH=/app/backend
 ENV PORT=10000
 

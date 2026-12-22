@@ -17,17 +17,14 @@ from .models import MatchGame, MatchPlayer, RawSourceDocument, XttvMatch, XttvPl
 from .xttv_import import fetch_match
 from .xttv_parser import normalize_team_name, parse_match
 
-SEASON_ROLLOVER_DATE = date(2026, 10, 5)
-TARGET_SEASONS_BEFORE_ROLLOVER = frozenset({"2025/2026", "2024/2025", "2023/2024"})
-TARGET_SEASONS_AFTER_ROLLOVER = frozenset({"2026/2027", "2025/2026", "2024/2025"})
+SEASON_ROLLOVER = (10, 5)  # month, day: from here on the new season counts as current
 
 
 def get_target_seasons(*, today: date | None = None) -> frozenset[str]:
-    """Rolling three-season window; switches to 2026/2027 on first weekly refresh date."""
+    """Rolling three-season window; moves on by one season every 5 October."""
     today = today or date.today()
-    if today >= SEASON_ROLLOVER_DATE:
-        return TARGET_SEASONS_AFTER_ROLLOVER
-    return TARGET_SEASONS_BEFORE_ROLLOVER
+    newest = today.year if (today.month, today.day) >= SEASON_ROLLOVER else today.year - 1
+    return frozenset(f"{year}/{year + 1}" for year in range(newest - 2, newest + 1))
 
 
 # Backward-compatible alias for scripts that import the constant directly.

@@ -75,6 +75,7 @@ def clear_analysis_runtime_caches() -> None:
     _lineup_cohesion_cache.clear()
     _global_strength_support_cache.clear()
     _match_rounds_ago_cache.clear()
+    _cohesion_lineup_cache.clear()
 DEFAULT_RC_RATING = 1200.0
 TREND_MIN_RC = -100.0
 TREND_MAX_RC = 100.0
@@ -2745,8 +2746,11 @@ def _expected_singles_breakdown_for_lineup(
 
 
 def _player_short_name(full_name: str) -> str:
+    """XTTV names are "Nachname Vorname": show "Nachname V." (siblings stay distinct)."""
     parts = (full_name or '').strip().split()
-    return parts[-1] if parts else full_name
+    if len(parts) < 2:
+        return parts[0] if parts else full_name
+    return f'{parts[0]} {parts[-1][0]}.'
 
 
 def _h2h_summaries_for_player(pid, breakdown, matchups, names):

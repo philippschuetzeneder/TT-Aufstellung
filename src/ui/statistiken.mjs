@@ -125,7 +125,13 @@ async function runDataRefresh() {
   }
 }
 
+// Only the answer to the latest request may be shown (fast league/profile switching).
+let requestId = 0;
+const TEXT_COLUMNS = new Set(['name', 'team']);
+const defaultDirection = (key) => (TEXT_COLUMNS.has(key) ? 'asc' : 'desc');
+
 async function loadLeague(league) {
+  const id = ++requestId;
   state.league = league;
   state.search = '';
   state.team = '';
@@ -135,20 +141,26 @@ async function loadLeague(league) {
   app.innerHTML = '<section class="card"><p class="muted">Lade Spieler …</p></section>';
   try {
     const data = await api(`/api/analytics/players?league=${encodeURIComponent(league)}`);
+    if (id !== requestId) return;
     state.players = data.players || [];
     render(data);
   } catch (error) {
+    if (id !== requestId) return;
     app.innerHTML = `<section class="card"><div class="empty error-box">${escapeHtml(error.message)}</div></section>`;
   }
 }
 
 async function loadProfile(playerId, opponentId = '') {
+  const id = ++requestId;
   const cached = state.players.find((p) => p.id === playerId);
   app.innerHTML = `<section class="card"><p class="muted">Lade Spielerprofil …</p>${cached ? `<p><strong>${escapeHtml(cached.name)}</strong></p>` : ''}</section>`;
   try {
-    state.profile = await api(`/api/analytics/player-profile?league=${encodeURIComponent(state.league)}&player_id=${encodeURIComponent(playerId)}${opponentId ? `&opponent_id=${encodeURIComponent(opponentId)}` : ''}`);
+    const profile = await api(`/api/analytics/player-profile?league=${encodeURIComponent(state.league)}&player_id=${encodeURIComponent(playerId)}${opponentId ? `&opponent_id=${encodeURIComponent(opponentId)}` : ''}`);
+    if (id !== requestId) return;
+    state.profile = profile;
     renderProfile(state.profile);
   } catch (error) {
+    if (id !== requestId) return;
     app.innerHTML = `<section class="card"><div class="empty error-box">${escapeHtml(error.message)}</div></section>`;
   }
 }
@@ -169,11 +181,15 @@ function trend(value) {
   return `<span class="${className}">${icon} ${amount > 0 ? '+' : ''}${escapeHtml(amount)}</span>`;
 }
 
+function playerTeams(player) {
+  return player.teams?.length ? player.teams : [player.team].filter(Boolean);
+}
+
 function filteredPlayers() {
   const query = state.search.trim().toLocaleLowerCase('de');
   return state.players.filter((player) => {
     const team = String(player.team || '');
-    const matchesTeam = !state.team || team === state.team;
+    const matchesTeam = !state.team || playerTeams(player).includes(state.team);
     const matchesSearch = !query
       || `${player.name || ''} ${team}`.toLocaleLowerCase('de').includes(query);
     return matchesTeam && matchesSearch;
@@ -193,14 +209,14 @@ function sortedPlayers() {
       }
     } else {
       const result = String(a[key] || '').localeCompare(String(b[key] || ''), 'de');
-      if (result) return result * (state.direction === 'desc' ? 1 : -1);
+      if (result) return result * (state.direction === 'asc' ? 1 : -1);
     }
     return String(a.name || '').localeCompare(String(b.name || ''), 'de');
   });
 }
 
 function teamOptions() {
-  return [...new Set(state.players.map((player) => player.team).filter(Boolean))]
+  return [...new Set(state.players.flatMap(playerTeams))]
     .sort((a, b) => String(a).localeCompare(String(b), 'de'));
 }
 
@@ -263,7 +279,7 @@ function render(data) {
       <label>Spieler suchen<input type="search" data-player-search value="${escapeHtml(state.search)}" placeholder="Name oder Verein/Mannschaft"></label>
       <label>Mannschaft/Verein<select data-team-filter><option value="">Alle Mannschaften/Vereine</option>${teams}</select></label>
     </div>
-    ${rows ? `<div class="ranking-desktop"><div class="table-scroll"><table class="ranking-table"><thead><tr>${header('Spieler', 'name')}${header('Verein / Mannschaft', 'team')}${header('Aktueller RC', 'rc_rating')}${header('RC-Trend', 'rc_trend')}${header('Heimstärke', 'home_strength')}${header('Auswärtsstärke', 'away_strength')}${header('Spiele (Saison)', 'games')}${header('Siege (Saison)', 'wins')}</tr></thead><tbody>${rows}</tbody></table></div></div><div class="ranking-mobile"><label class="ranking-mobile-sort">Sortierung<select data-mobile-sort>${sortOptionsHtml()}</select><select data-mobile-direction><option value="desc"${state.direction === 'desc' ? ' selected' : ''}>Absteigend</option><option value="asc"${state.direction === 'asc' ? ' selected' : ''}>Aufsteigend</option></select></label><div class="ranking-mobile-list">${mobileCards}</div></div>` : '<div class="empty">Keine Spieler für diese Liga gefunden.</div>'}
+    ${rows ? `<div class="ranking-desktop"><div class="table-scroll"><table class="ranking-table"><thead><tr>${header('Spieler', 'name')}${header('Verein / Mannschaft', 'team')}${header('Aktueller RC', 'rc_rating')}${header('RC-Trend', 'rc_trend')}${header('Heimstärke', 'home_strength')}${header('Auswärtsstärke', 'away_strength')}${header('Spiele (Saison)', 'games')}${header('Siege (Saison)', 'wins')}</tr></thead><tbody>${rows}</tbody></table></div></div><div class="ranking-mobile"><label class="ranking-mobile-sort">Sortierung<select data-mobile-sort>${sortOptionsHtml()}</select><select data-mobile-direction><option value="desc"${state.direction === 'desc' ? ' selected' : ''}>Absteigend</option><option value="asc"${state.direction === 'asc' ? ' selected' : ''}>Aufsteigend</option></select></label><div class="ranking-mobile-list">${mobileCards}</div></div>` : `<div class="empty">${state.search || state.team ? 'Keine Treffer für diese Filter.' : 'Keine Spieler für diese Liga gefunden.'}</div>`}
     <p class="muted ranking-note">RC-Trend (letzte bis zu 10 RC-Snapshots) und Heim-/Auswärtsstärke gelten saison- und ligaübergreifend über alle importierten Einzel. Spiele und Siege in der Tabelle nur aktuelle Saison. Stärke = geglättete Einzel-Siegquote. Fehlende Werte: „-“.</p>
   </section>`;
   app.querySelector('[data-toggle-desktop-view]')?.addEventListener('click', () => {
@@ -285,7 +301,7 @@ function render(data) {
   app.querySelectorAll('[data-sort]').forEach((button) => button.addEventListener('click', () => {
     const key = button.dataset.sort;
     if (state.sort === key) state.direction = state.direction === 'desc' ? 'asc' : 'desc';
-    else { state.sort = key; state.direction = 'desc'; }
+    else { state.sort = key; state.direction = defaultDirection(key); }
     render(data);
   }));
   const mobileSort = app.querySelector('[data-mobile-sort]');
@@ -293,6 +309,7 @@ function render(data) {
   if (mobileSort) {
     mobileSort.addEventListener('change', (event) => {
       state.sort = event.target.value;
+      state.direction = defaultDirection(state.sort);
       render(data);
     });
   }

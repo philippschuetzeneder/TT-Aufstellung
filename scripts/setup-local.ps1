@@ -15,7 +15,7 @@ Require-Command python "Install Python 3.12: winget install Python.Python.3.12"
 
 $pyVersion = python -c "import sys; print(f'{sys.version_info.major}.{sys.version_info.minor}')"
 if ($pyVersion -notmatch "^3\.(11|12)") {
-    Write-Warning "Python $pyVersion detected. Render uses 3.12; 3.11+ should work."
+    Write-Warning "Python $pyVersion detected. Production uses 3.12; 3.11+ should work."
 }
 
 if (-not (Test-Path ".env")) {
@@ -57,6 +57,6 @@ if (Get-Command docker -ErrorAction SilentlyContinue) {
 
 Write-Host ""
 Write-Host "Next steps:"
-Write-Host "  1. Clone Render data:  .\scripts\clone-render-db.ps1"
+Write-Host "  1. Clone prod data:  .\scripts\clone-prod-db.ps1"
 Write-Host "  2. Start dev server:   .\scripts\start-dev.ps1"
 Write-Host "  3. Open GUI:           http://localhost:10000/"

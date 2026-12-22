@@ -229,3 +229,8 @@ main.app-shell,
     padding: 4px 0;
   }
 }
+
+/* Number badges stay round next to long names. */
+.optimal-player > span {
+  flex: 0 0 auto;
+}

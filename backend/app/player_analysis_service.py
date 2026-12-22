@@ -72,12 +72,19 @@ def resolve_latest_league_season(session, league_group: str) -> str | None:
 
 
 def list_leagues():
-    """Distinct league groups with counts for the active season only."""
-    season = current_season()
+    """Distinct league groups with counts for the active season only.
+
+    Right after the rollover date no report of the new season may exist yet;
+    then the newest imported season stays visible instead of an empty list.
+    """
     with SessionLocal() as session:
         rows = session.execute(text(
             "SELECT league, COUNT(*) AS c FROM xttv_matches WHERE league IS NOT NULL GROUP BY league ORDER BY league"
-        )).mappings()
+        )).mappings().all()
+        labels = {label for row in rows if (label := _season_label(row["league"]))}
+        season = current_season()
+        if labels and season not in labels:
+            season = max(labels)
         by_group: dict[str, list[tuple[str, int]]] = {}
         for row in rows:
             if _season_label(row["league"]) != season:

@@ -460,6 +460,7 @@ def _compute_league_player_stats(league: str | None = None) -> dict:
                 "id": pid,
                 "name": name,
                 "team": ", ".join(sorted(teams.get(pid, set()))) or None,
+                "teams": sorted(teams.get(pid, set())),
                 "rc_rating": float(current_rc) if current_rc is not None else None,
                 "rc_trend": round(trend, 1) if trend is not None else None,
                 "rc_trend_momentum": round(trend, 1) if trend is not None else None,

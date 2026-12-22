@@ -25,6 +25,12 @@ ADMIN_WRITE_PATHS = frozenset({
 # Lesende Endpunkte mit hohem DB-/Netzwerkaufwand (nicht Kern-UI).
 ADMIN_HEAVY_READ_PATHS = frozenset({
     "/api/db/validate",
+    # These load every match of every league into memory (20 s and more).
+    "/api/analytics/lineups",
+    "/api/analytics/matchups",
+    "/api/analytics/matchup-matrix",
+    "/api/xttv/player-find",
+    "/api/xttv/player-master-status",
     "/api/analytics/validate",
     "/api/rc/match-dry-run",
     "/api/rc/match-dry-run-all",

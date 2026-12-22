@@ -16,6 +16,7 @@ const state = {
   doublePair1Ids: [],
   strongerDoublePair: 1,
   doublesSuggestion: null,
+  loadError: '',
   ownPlayers: [],
   opponentPlayers: [],
   selectedOwn: [],
@@ -38,7 +39,8 @@ const state = {
   },
 };
 const app = document.querySelector('#app');
-let doublesSuggestionLoad = null;
+let doublesSuggestionKey = '';
+let teamLoadId = 0;
 let editAnalysisTimer = null;
 
 function isPhaseThreeReady() {
@@ -58,6 +60,7 @@ function scrollToResultPanel() {
   });
 }
 
+const KEPT_RESULT_NOTE = 'Angezeigt wird das vorherige Ergebnis.';
 const ANALYSIS_REQUEST_TIMEOUT_MS = 6000;
 const ANALYSIS_REQUEST_RETRY_TIMEOUT_MS = 7000;
 
@@ -71,7 +74,8 @@ async function api(path, { timeoutMs = 5000 } = {}) {
     if (!r.ok || d.ok === false) throw new Error(d.message || d.error || 'API error');
     return d;
   } catch (e) {
-    if (e.name === 'AbortError') throw new Error('__analysis_timeout__');
+    if (e.name === 'AbortError') throw new Error('__timeout__');
+    if (e.name === 'TypeError' || e.name === 'SyntaxError') throw new Error('Server nicht erreichbar — bitte Verbindung prüfen und erneut versuchen.');
     throw e;
   } finally {
     clearTimeout(timer);
@@ -86,7 +90,8 @@ function normalizeAnalysisResult(data) {
   return data;
 }
 
-function clientStrengthFallbackResult() {
+/** Without a server answer only the RC order is known — never invent win chances. */
+function clientStrengthFallbackResult(reason = '') {
   if (state.selectedOwn.length !== 4) return null;
   const byStrength = [...state.selectedOwn].map(String).sort((a, b) => {
     const pa = state.ownPlayers.find((p) => String(p.id) === a);
@@ -99,12 +104,6 @@ function clientStrengthFallbackResult() {
   const recommendation = {
     own_player_ids: byStrength,
     players,
-    team_win_probability: 0.5,
-    team_draw_probability: 0.15,
-    team_loss_probability: 0.35,
-    expected_own_wins: 7,
-    expected_opponent_wins: 7,
-    expected_score_display: '7:7',
     recommended_doubles_on: 5,
     rank: 1,
   };
@@ -113,7 +112,8 @@ function clientStrengthFallbackResult() {
     phase: state.selectedOpp.length ? 'B' : 'A',
     recommendation,
     recommendations: [recommendation],
-    warnings: ['Offline-Schätzung nach RC-Stärke (A = stärkster Spieler).'],
+    is_fallback: true,
+    warnings: [`${reason ? `${reason} ` : ''}Angezeigt wird nur die Reihenfolge nach RC-Stärke, keine berechnete Empfehlung. Bitte erneut berechnen.`],
     opponent_team: state.opponentTeam,
     explanation: {},
   };
@@ -207,15 +207,43 @@ async function runDataRefresh() {
 async function onLeagueChange(leagueId) {
   state.league = leagueId;
   storeLeague(state.league);
+  clearResult();
+  state.teams = [];
+  state.ownTeam = '';
+  state.opponentTeam = '';
+  state.loadingPlayers = true;
+  syncHeader();
+  render();
+  try {
+    await loadTeams();
+    state.ownTeam = pickOwnTeam(state.teams);
+    state.opponentTeam = pickOpponentTeam(state.teams, state.ownTeam);
+  } catch (error) {
+    state.loadingPlayers = false;
+    state.loadError = loadErrorText(error);
+    syncHeader();
+    render();
+    return;
+  }
+  await loadTeamPlayers();
+  render();
+}
+
+function clearResult() {
+  clearTimeout(editAnalysisTimer);
+  editAnalysisTimer = null;
   state.result = null;
   state.optimalResult = null;
   state.editMode = false;
-  syncHeader();
-  await loadTeams();
-  state.ownTeam = pickOwnTeam(state.teams);
-  state.opponentTeam = pickOpponentTeam(state.teams, state.ownTeam);
-  await loadTeamPlayers();
-  render();
+}
+
+function loadErrorText(error) {
+  return error.message === '__timeout__' ? 'Zeitüberschreitung — der Server antwortet gerade nicht.' : error.message;
+}
+
+function loadErrorHtml() {
+  if (!state.loadError) return '';
+  return `<div class="empty warning-box" role="alert"><strong>Laden fehlgeschlagen</strong><br>${escapeHtml(state.loadError)}<br><button type="button" class="secondary" data-action="reload-league">Erneut laden</button></div>`;
 }
 
 async function init() {
@@ -243,7 +271,7 @@ async function init() {
     await loadTeamPlayers();
     render();
   } catch (e) {
-    app.innerHTML = `<section class="card"><h2>Fehler</h2><p>${escapeHtml(e.message)}</p><p class="muted">Prüfe ob der Server läuft: <code>.\\scripts\\start-dev.ps1</code></p></section>`;
+    app.innerHTML = `<section class="card"><h2>Fehler</h2><p>${escapeHtml(loadErrorText(e))}</p><p class="muted">Prüfe ob der Server läuft: <code>.\\scripts\\start-dev.ps1</code></p></section>`;
   }
 }
 
@@ -254,7 +282,9 @@ async function loadTeams() {
 }
 
 async function loadTeamPlayers() {
+  const loadId = ++teamLoadId;
   state.loadingPlayers = true;
+  state.loadError = '';
   syncHeader();
   const leagueQ = state.league ? '&league=' + encodeURIComponent(state.league) : '';
   try {
@@ -276,6 +306,7 @@ async function loadTeamPlayers() {
       ? api('/api/teams/players?team=' + encodeURIComponent(state.opponentTeam) + leagueQ)
       : Promise.resolve({ players: [] });
     const [own, opp] = await Promise.all([ownPromise, oppPromise]);
+    if (loadId !== teamLoadId) return;
     state.ownPlayers = own.players;
     state.opponentPlayers = opp.players;
     state.selectedOwn = [];
@@ -286,9 +317,19 @@ async function loadTeamPlayers() {
     state.result = null;
     state.optimalResult = null;
     state.editMode = false;
+  } catch (error) {
+    if (loadId !== teamLoadId) return;
+    // Never keep the previous team's players under the new team's name.
+    state.ownPlayers = [];
+    state.opponentPlayers = [];
+    state.selectedOwn = [];
+    state.selectedOpp = [];
+    state.loadError = loadErrorText(error);
   } finally {
-    state.loadingPlayers = false;
-    syncHeader();
+    if (loadId === teamLoadId) {
+      state.loadingPlayers = false;
+      syncHeader();
+    }
   }
 }
 
@@ -312,31 +353,31 @@ function ensureDoublePairs() {
   }
 }
 
-async function loadDoublesSuggestion() {
+/** Ask once per selection; a late answer for another selection is ignored. */
+async function scheduleDoublesSuggestion() {
   if (state.selectedOwn.length !== 4) {
-    state.doublesSuggestion = null;
+    doublesSuggestionKey = '';
     return;
   }
+  if (state.loadingPlayers) return;
+  const ids = state.selectedOwn.map(String);
+  const key = `${state.league}|${state.ownTeam}|${[...ids].sort().join(',')}`;
+  if (key === doublesSuggestionKey) return;
+  doublesSuggestionKey = key;
+  const pairsBefore = state.doublePair1Ids.join(',');
   const leagueQ = state.league ? `&league=${encodeURIComponent(state.league)}` : '';
-  const teamQ = `&team=${encodeURIComponent(state.ownTeam)}`;
   try {
-    state.doublesSuggestion = await api(`/api/doubles/suggest?player_ids=${encodeURIComponent(state.selectedOwn.join(','))}${teamQ}${leagueQ}`);
-    if (state.doublesSuggestion?.ok) {
-      state.doublePair1Ids = (state.doublesSuggestion.suggested_pair_a || []).map(String);
-      state.strongerDoublePair = state.doublesSuggestion.suggested_stronger_pair === 2 ? 2 : 1;
-    }
+    const suggestion = await api(`/api/doubles/suggest?player_ids=${encodeURIComponent(ids.join(','))}&team=${encodeURIComponent(state.ownTeam)}${leagueQ}`);
+    if (key !== doublesSuggestionKey) return;
+    state.doublesSuggestion = suggestion;
+    // Pairs the user already changed, or a result already shown, stay as they are.
+    if (state.doublePair1Ids.join(',') !== pairsBefore || state.result || state.analysisLoading) return;
+    state.doublePair1Ids = (suggestion.suggested_pair_a || []).map(String);
+    state.strongerDoublePair = suggestion.suggested_stronger_pair === 2 ? 2 : 1;
+    render();
   } catch {
-    state.doublesSuggestion = null;
+    /* the pairs stay editable by hand */
   }
-}
-
-function scheduleDoublesSuggestion() {
-  if (state.selectedOwn.length !== 4 || state.loadingPlayers || state.doublesSuggestion?.ok || doublesSuggestionLoad) return;
-  doublesSuggestionLoad = loadDoublesSuggestion()
-    .finally(() => {
-      doublesSuggestionLoad = null;
-      render();
-    });
 }
 
 function toggleDoublePair(playerId) {
@@ -425,7 +466,7 @@ function setupPanelHtml(own, opp, opponents) {
     ? '<p class="muted setup-opp-hint">Optional — ohne Auswahl nutzt die Berechnung typische Aufstellungen aus der Gegner-Historie.</p>'
     : '';
   const phaseBlock = `<div class="phase-primary-block${oppComplete ? ' complete' : ''}"><h3>Bekannte Gegner <span class="selection-count">${state.selectedOpp.length}/4</span></h3>${oppHint}${state.loadingPlayers ? '<div class="empty">Spieler werden geladen …</div>' : players(opp, state.selectedOpp, 'opp')}${opponentDirectionHtml()}</div>`;
-  return `<div class="setup-teams-block"><div class="setup-team-row">${select('Eigene Mannschaft', 'ownTeam', state.teams)}${venueSelect()}</div>${select('Gegner', 'opponentTeam', opponents)}</div><h3>Eigene Spieler <span class="selection-count">${state.selectedOwn.length}/4</span></h3>${state.loadingPlayers ? '<div class="empty">Spieler werden geladen …</div>' : players(own, state.selectedOwn, 'own')}${doublesSetupHtml()}${phaseBlock}<details class="collapsible setup-advanced"><summary><span class="collapsible-title">Erweitert (Beta)</span></summary><div class="collapsible-body"><label class="option-check"><input type="checkbox" data-field="useSpieltyp" ${state.useSpieltyp ? 'checked' : ''} ${state.loadingPlayers || state.analysisLoading ? 'disabled' : ''}><span>Spielertyp inkludieren</span></label><p class="muted option-hint">Offensiv/Noppen/Defensiv/Normal</p></div></details><button class="primary setup-analyze" data-action="analyze" ${analyzeDisabled ? 'disabled' : ''}>${analyzeLabel}</button>`;
+  return `${loadErrorHtml()}<div class="setup-teams-block"><div class="setup-team-row">${select('Eigene Mannschaft', 'ownTeam', state.teams)}${venueSelect()}</div>${select('Gegner', 'opponentTeam', opponents)}</div><h3>Eigene Spieler <span class="selection-count">${state.selectedOwn.length}/4</span></h3>${state.loadingPlayers ? '<div class="empty">Spieler werden geladen …</div>' : players(own, state.selectedOwn, 'own')}${doublesSetupHtml()}${phaseBlock}<details class="collapsible setup-advanced"><summary><span class="collapsible-title">Erweitert (Beta)</span></summary><div class="collapsible-body"><label class="option-check"><input type="checkbox" data-field="useSpieltyp" ${state.useSpieltyp ? 'checked' : ''} ${state.loadingPlayers || state.analysisLoading ? 'disabled' : ''}><span>Spielertyp inkludieren</span></label><p class="muted option-hint">Offensiv/Noppen/Defensiv/Normal</p></div></details><button class="primary setup-analyze" data-action="analyze" ${analyzeDisabled ? 'disabled' : ''}>${analyzeLabel}</button>`;
 }
 
 function opponentDirectionHtml() {
@@ -450,7 +491,7 @@ function resultPanelHtml(resultTitle) {
   if (!shouldShowResultPanel()) return '';
   const disabled = state.analysisLoading ? 'disabled' : '';
   let editActions = '';
-  if (state.result?.recommendation) {
+  if (state.result?.recommendation && !state.result.is_fallback) {
     if (state.editMode) {
       editActions = `<button type="button" class="secondary edit-button" data-action="reset-edit" ${disabled}>Zurück</button>`;
     } else {
@@ -466,8 +507,8 @@ function render() {
   const opponents = state.teams.filter((t) => t.id !== state.ownTeam);
   const resultTitle = isPhaseThreeReady() ? 'Optimale Aufstellung' : 'Empfehlung';
   app.innerHTML = `<section class="grid two lineup-layout"><div class="card setup-card">${setupPanelHtml(own, opp, opponents)}</div>${resultPanelHtml(resultTitle)}</section>`;
-  scheduleDoublesSuggestion();
   bind();
+  scheduleDoublesSuggestion();
 }
 
 function select(label, field, items) {
@@ -504,7 +545,7 @@ function players(list, selected, group) {
     const small = label === 'unmatched' ? 'unmatched' : `RC ${label}`;
     const showReserve = group === 'own' && p.is_reserve;
     const reserveHint = showReserve ? ' · Ersatz' : '';
-    return `<button class="player ${selected.includes(p.id) ? 'selected' : ''}${showReserve ? ' player-club-extra' : ''}" data-player="${p.id}" data-group="${group}" ${state.analysisLoading ? 'disabled' : ''}"><span><strong>${escapeHtml(p.name)}</strong></span><small>${escapeHtml(small)}${escapeHtml(reserveHint)}</small></button>`;
+    return `<button class="player ${selected.includes(p.id) ? 'selected' : ''}${showReserve ? ' player-club-extra' : ''}" data-player="${p.id}" data-group="${group}" aria-pressed="${selected.includes(p.id)}" ${state.analysisLoading ? 'disabled' : ''}><span><strong>${escapeHtml(p.name)}</strong></span><small>${escapeHtml(small)}${escapeHtml(reserveHint)}</small></button>`;
   }).join('')}</div>`;
 }
 
@@ -648,7 +689,7 @@ function resultHtml() {
   if (!state.result.recommendation) {
     const fallback = clientStrengthFallbackResult();
     if (fallback?.recommendation) {
-      state.result = { ...fallback, warnings: [...(fallback.warnings || []), ...(state.result.warnings || [])] };
+      state.result = { ...fallback, warnings: [...fallback.warnings, ...(state.result.warnings || [])] };
     } else {
       const warning = (state.result.warnings || []).join(' | ');
       return `<div class="empty warning-box"><strong>Hinweis</strong><br>${escapeHtml(warning || state.result.message || 'Bitte erneut berechnen.')}</div>`;
@@ -672,8 +713,11 @@ function resultHtml() {
   const warningBanner = dataWarnings.length
     ? `<div class="empty warning-box" style="margin-bottom:12px"><strong>Hinweis zur Datenqualität</strong><br>${dataWarnings.map((w) => escapeHtml(w)).join('<br>')}</div>`
     : '';
+  if (state.result.is_fallback) {
+    return `${loadingOverlay}<div class="optimal-result${state.analysisLoading ? ' is-updating' : ''}">${warningBanner}<div class="optimal-label">Reihenfolge nach RC-Stärke</div><div class="optimal-players">${ownLineup(b.own_player_ids, b.players)}</div></div>`;
+  }
   const lineupHtml = state.editMode ? `${editableLineupHtml()}${editableDoublesHtml()}` : `<div class="optimal-players">${ownLineup(b.own_player_ids, b.players)}${ownDoublesLineupHtml()}</div>`;
-  const comparison = state.editMode && state.result?.optimal_recommendation && state.optimalResult?.recommendation ? `<div class="edit-comparison">Optimal: ${pct(state.optimalResult.recommendation.team_win_probability)} · <span class="edit-deviation">Abweichung zu Optimal: ${((Number(b.team_win_probability) - Number(state.optimalResult.recommendation.team_win_probability)) * 100).toFixed(1).replace('.', ',')} %</span></div><button type="button" class="secondary reset-edit-button" data-action="reset-edit">Zurück zur optimalen Aufstellung</button>` : '';
+  const comparison = state.editMode && state.result?.optimal_recommendation && state.optimalResult?.recommendation ? `<div class="edit-comparison">Optimal: ${pct(state.optimalResult.recommendation.team_win_probability)} · <span class="edit-deviation">Abweichung zu Optimal: ${((Number(b.team_win_probability) - Number(state.optimalResult.recommendation.team_win_probability)) * 100).toFixed(1).replace('.', ',')} %</span></div><button type="button" class="secondary reset-edit-button" data-action="reset-edit" ${state.analysisLoading ? 'disabled' : ''}>Zurück zur optimalen Aufstellung</button>` : '';
   const resultClass = state.editMode ? 'fixed editing' : (state.result?.optimal_recommendation ? 'fixed' : '');
   const staleClass = state.analysisLoading ? ' is-updating' : '';
   return `${loadingOverlay}<div class="optimal-result ${resultClass}${staleClass}">${warningBanner}<div class="optimal-label">Empfohlene Eigene Aufstellung</div>${lineupHtml}${resultMetricsHtml(b)}${lineupMetricsHtml(b, state.optimalResult?.recommendation || b)}<div class="probability-breakdown"><span>Unentschieden ${pct(b.team_draw_probability)}</span><span>Niederlage ${pct(b.team_loss_probability)}</span></div>${comparison}</div>${!state.editMode ? explanationHtml(state.result.explanation) : ''}${!state.editMode ? collapsible('moreInfo', 'Mehr Info', infoSummaryHtml(summary), rcHint) : ''}${opp && !isPhaseThreeReady() ? `<div class="opponent-prediction"><div class="optimal-label">Wahrscheinlichste gegnerische Aufstellung</div><div class="muted small-text">${pct(opp.probability)} Wahrscheinlichkeit</div><div class="optimal-players">${opponentLineup(opp)}</div></div>` : ''}${alternatives}`;
@@ -901,7 +945,9 @@ function bind() {
     if (field === 'ownTeam' && state.opponentTeam === state.ownTeam) {
       state.opponentTeam = pickOpponentTeam(state.teams, state.ownTeam);
     }
-    await loadTeamPlayers();
+    const loading = loadTeamPlayers();
+    render();
+    await loading;
     render();
   }));
   app.querySelectorAll('input[type="checkbox"][data-field]').forEach((el) => el.addEventListener('change', (e) => {
@@ -945,7 +991,7 @@ function bind() {
     render();
   });
   app.querySelectorAll('[data-action="reset-edit"]').forEach((el) => el.addEventListener('click', () => {
-    if (!state.optimalResult) return;
+    if (!state.optimalResult || state.analysisLoading) return;
     clearTimeout(editAnalysisTimer);
     editAnalysisTimer = null;
     state.result = state.optimalResult;
@@ -955,6 +1001,7 @@ function bind() {
     render();
   }));
   bindEditableLineupControls();
+  app.querySelector('[data-action="reload-league"]')?.addEventListener('click', () => onLeagueChange(state.league));
   app.querySelectorAll('[data-player]').forEach((el) => el.addEventListener('click', async (e) => {
     const group = e.currentTarget.dataset.group;
     const key = group === 'own' ? 'selectedOwn' : 'selectedOpp';
@@ -965,12 +1012,9 @@ function bind() {
     state.editMode = false;
     if (group === 'opp' && state.selectedOpp.length !== 4) state.opponentDirection = '';
     if (group === 'own') {
-      if (state.selectedOwn.length === 4) {
-        scheduleDoublesSuggestion();
-      } else {
-        state.doublePair1Ids = [];
-        state.doublesSuggestion = null;
-      }
+      state.doublePair1Ids = [];
+      state.doublesSuggestion = null;
+      doublesSuggestionKey = '';
     }
     render();
   }));
@@ -1014,7 +1058,7 @@ async function fetchAnalysisResult() {
   try {
     return normalizeAnalysisResult(await api(path, { timeoutMs: ANALYSIS_REQUEST_TIMEOUT_MS }));
   } catch (e) {
-    if (e.message !== '__analysis_timeout__') throw e;
+    if (e.message !== '__timeout__') throw e;
     return normalizeAnalysisResult(await api(path, { timeoutMs: ANALYSIS_REQUEST_RETRY_TIMEOUT_MS }));
   }
 }
@@ -1035,17 +1079,12 @@ async function runAnalysis() {
       state.optimalResult = nextResult;
     }
   } catch (e) {
-    const fallback = clientStrengthFallbackResult();
-    if (fallback?.recommendation) {
-      state.result = fallback;
-      if (!state.editMode) state.optimalResult = fallback;
-    } else if (previous?.recommendation) {
-      state.result = {
-        ...previous,
-        warnings: [...(previous.warnings || []), 'Aktualisierung fehlgeschlagen — vorheriges Ergebnis beibehalten.'],
-      };
+    const reason = e.message === '__timeout__' ? 'Zeitüberschreitung bei der Berechnung.' : `Berechnung fehlgeschlagen (${e.message}).`;
+    if (previous?.recommendation && !previous.is_fallback) {
+      const warnings = (previous.warnings || []).filter((w) => !w.endsWith(KEPT_RESULT_NOTE));
+      state.result = { ...previous, warnings: [...warnings, `${reason} ${KEPT_RESULT_NOTE}`] };
     } else {
-      state.result = clientStrengthFallbackResult() || previous;
+      state.result = clientStrengthFallbackResult(reason) || previous;
     }
   } finally {
     state.analysisLoading = false;
